@@ -8,7 +8,7 @@
 
 namespace conveer {
 
-enum class Kind { Image, Video };
+enum class Kind { Image, Video, Audio };
 
 struct Format {
     const wchar_t* id;          // used on the converter's command line: --to <id>
@@ -40,6 +40,17 @@ inline constexpr Format kFormats[] = {
     { L"mpg",  L"MPG",  nullptr,  Kind::Video, { L".mpg", L".mpeg" } },
     { L"mts",  L"MTS",  nullptr,  Kind::Video, { L".mts", L".m2ts" } },
     { L"3gp",  L"3GP",  nullptr,  Kind::Video, { L".3gp" } },
+    // Audio
+    { L"mp3",  L"MP3",  L".mp3",  Kind::Audio, { L".mp3" } },
+    { L"m4a",  L"M4A",  L".m4a",  Kind::Audio, { L".m4a" } },
+    { L"aac",  L"AAC",  L".aac",  Kind::Audio, { L".aac" } },
+    { L"wav",  L"WAV",  L".wav",  Kind::Audio, { L".wav" } },
+    { L"flac", L"FLAC", L".flac", Kind::Audio, { L".flac" } },
+    { L"ogg",  L"OGG",  L".ogg",  Kind::Audio, { L".ogg", L".oga" } },
+    { L"opus", L"OPUS", L".opus", Kind::Audio, { L".opus" } },
+    // Audio inputs only
+    { L"wma",  L"WMA",  nullptr,  Kind::Audio, { L".wma" } },
+    { L"aiff", L"AIFF", nullptr,  Kind::Audio, { L".aif", L".aiff" } },
 };
 
 inline constexpr int kFormatCount = static_cast<int>(sizeof(kFormats) / sizeof(kFormats[0]));
@@ -47,17 +58,24 @@ inline constexpr int kFormatCount = static_cast<int>(sizeof(kFormats) / sizeof(k
 inline bool IsGif(int f) { return _wcsicmp(kFormats[f].id, L"gif") == 0; }
 
 // Whether a file of format `src` can be converted to format `dst`.
-//   image -> any other image, video -> any other video,
-//   video -> GIF (animated), GIF -> MP4/WEBM (animated GIF to video).
+//   same kind -> any other format of that kind,
+//   video -> GIF (animated) or any audio format (extracts the sound),
+//   GIF -> MP4/WEBM (animated GIF to video).
 inline bool CanConvert(int src, int dst) {
     if (src < 0 || dst < 0 || src == dst || !kFormats[dst].outExt) return false;
     Kind s = kFormats[src].kind, d = kFormats[dst].kind;
     if (s == d) return true;
-    if (s == Kind::Video) return IsGif(dst);
-    return IsGif(src) && (_wcsicmp(kFormats[dst].id, L"mp4") == 0 || _wcsicmp(kFormats[dst].id, L"webm") == 0);
+    if (s == Kind::Video) return IsGif(dst) || d == Kind::Audio;
+    if (s == Kind::Image) return IsGif(src) && (_wcsicmp(kFormats[dst].id, L"mp4") == 0 || _wcsicmp(kFormats[dst].id, L"webm") == 0);
+    return false;
 }
 
-// True when converting src -> dst involves video (slow; needs probing and progress UI).
+// True when src -> dst involves audio or video: needs probing and can take a while.
+inline bool IsTimed(int src, int dst) {
+    return kFormats[src].kind != Kind::Image || kFormats[dst].kind != Kind::Image;
+}
+
+// True when src -> dst involves video (FFmpeg uses all cores, so run these one at a time).
 inline bool InvolvesVideo(int src, int dst) {
     return kFormats[src].kind == Kind::Video || kFormats[dst].kind == Kind::Video;
 }

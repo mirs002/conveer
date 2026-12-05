@@ -2,10 +2,11 @@
 
 # Conveer
 
-Convert images and videos straight from the Windows 11 right-click menu.
+Convert images, videos and audio straight from the Windows 11 right-click menu.
 
 Right-click a `.png` → **Convert to ▸** → **WEBP**, and `photo.webp` appears next to the original.
 Right-click a `.mkv` → **Convert to ▸** → **MP4**, and `clip.mp4` appears next to it.
+Right-click a `.mp4` → **Convert to ▸** → **MP3**, and you get its soundtrack as `clip.mp3`.
 The entry lives in the new Windows 11 menu itself, not behind "Show more options".
 
 ```
@@ -29,16 +30,18 @@ photo.png  (right-click)
 | | Converts from | Converts to |
 |---|---|---|
 | **Images** | PNG, JPG (`.jpg` `.jpeg` `.jfif`), WEBP, AVIF, GIF, BMP, TIFF (`.tif` `.tiff`), ICO | any other image format |
-| **Videos** | MP4 (`.mp4` `.m4v`), MKV, WEBM, MOV, AVI, plus WMV, FLV, MPG (`.mpg` `.mpeg`), MTS (`.mts` `.m2ts`), 3GP | MP4, MKV, WEBM, MOV, AVI, or an animated GIF |
+| **Videos** | MP4 (`.mp4` `.m4v`), MKV, WEBM, MOV, AVI, plus WMV, FLV, MPG (`.mpg` `.mpeg`), MTS (`.mts` `.m2ts`), 3GP | MP4, MKV, WEBM, MOV, AVI, an animated GIF, or any audio format (extracts the sound) |
+| **Audio** | MP3, M4A, AAC, WAV, FLAC, OGG (`.ogg` `.oga`), OPUS, plus WMA, AIFF (`.aif` `.aiff`) | MP3, M4A, AAC, WAV, FLAC, OGG, OPUS |
 | **Animated GIF** | GIF | MP4 or WEBM, as well as the image formats |
 
-The submenu only lists what makes sense for the selection: a PNG offers every image format except PNG, and a selection of images *and* videos offers just GIF.
+The submenu only lists what makes sense for the whole selection: a PNG offers every image format except PNG, images *and* videos together offer just GIF, and videos *and* audio together offer the audio formats.
 
 ### General
 
-- **Multiple files:** select several files and convert them all at once (images run up to 4 in parallel).
+- **Multiple files:** select several files and convert them all at once (images and audio run up to 4 in parallel).
 - **Never overwrites:** if `photo.webp` already exists you get `photo (1).webp`.
 - **Quiet:** image conversions run in the background with no window. A message box appears only if something fails.
+- **Progress window with Cancel** for video and audio, the same style as Explorer's copy dialog. It also appears for image batches of more than 10 files.
 
 ### Images
 
@@ -48,11 +51,19 @@ The submenu only lists what makes sense for the selection: a PNG offers every im
 
 ### Videos
 
-- **Progress window with Cancel**, the same style as Explorer's copy dialog. It also appears for image batches of more than 10 files.
 - **Fast when possible:** if the new container supports the existing video/audio codecs, the streams are copied instead of re-encoded, so changing an H.264 MKV to MP4 takes seconds and loses no quality. Streams that don't fit are re-encoded; if copying fails, Conveer re-encodes the whole file automatically.
 - **Re-encoding uses** H.264 + AAC for MP4/MOV/MKV, VP9 + Opus for WEBM, and Xvid + MP3 for AVI.
 - Keeps the first video track and all audio tracks. Subtitles and chapters are not copied.
 - **Video → GIF** makes a 15 fps animated GIF, at most 480 px wide. Long videos make big GIFs.
+
+### Audio
+
+- **Encoders:** MP3 is VBR at about 190 kbps (LAME `-q:a 2`), M4A/AAC are 192 kbps AAC, OGG is Vorbis quality 5, OPUS is 128 kbps, WAV is 16-bit PCM, FLAC is lossless.
+- **No needless re-encoding:** if the audio is already in the target codec (e.g. an AAC track going into M4A), it's copied as-is.
+- **Tags kept** (title, artist, album...) in every format.
+- **Album art kept** when converting to MP3, M4A or FLAC.
+- **From a video**, the first audio track is extracted. Videos without sound give a clear "no audio track" message.
+- Lossy → lossless (e.g. MP3 → FLAC) works but can't restore lost quality; it only makes the file bigger.
 
 ## Getting the context menu entry
 
@@ -64,7 +75,7 @@ You need **Windows 11**. Nothing else has to be installed first.
    - If FFmpeg (the engine that does the conversion) isn't installed, it offers to install it with winget. Press Enter to accept.
    - Windows asks for admin permission **once**, to trust the Conveer package certificate.
    - Explorer restarts so the new entry shows up.
-4. Right-click any supported image or video → **Convert to** → pick a format.
+4. Right-click any supported image, video or audio file → **Convert to** → pick a format.
 
 If Windows shows *"Windows protected your PC"* when you open `Install.cmd`, click **More info → Run anyway**.
 

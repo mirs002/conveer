@@ -1,12 +1,12 @@
-// Conveer.exe — converts images and videos with FFmpeg.
+// Conveer.exe — converts images, videos and audio with FFmpeg.
 //
 //   Conveer.exe --to <format> [--list <utf16-list-file>] [file ...]
 //
 // Output is written next to each input ("clip.mkv" -> "clip.mp4", or "clip (1).mp4" if that
-// exists). Image batches run silently; anything involving video (or more than 10 files) shows
+// exists). Image batches run silently; anything involving video or audio (or more than 10 files) shows
 // a progress window with Cancel. A message box appears only when something fails.
 //
-// Video conversions copy the existing streams into the new container when the target supports
+// Video and audio conversions copy the existing streams into the new container when the target supports
 // their codecs (e.g. MKV with H.264 -> MP4 takes seconds), and re-encode otherwise.
 
 #include <windows.h>
@@ -161,6 +161,7 @@ struct MediaInfo {
     double duration = 0;              // seconds, 0 if unknown
     std::string video;                // codec of the first real video stream
     std::vector<std::string> audio;   // codecs of all audio streams
+    int coverIndex = -1;              // index among video streams of the album art, or -1
 };
 
 // Codec name following "Video: " / "Audio: " in ffmpeg's stream listing.
@@ -175,6 +176,7 @@ std::string CodecAfter(std::string_view line, std::string_view key) {
 // "ffmpeg -i file" with no output prints the container/stream summary we need (no ffprobe required).
 MediaInfo Probe(const std::wstring& ffmpeg, const std::wstring& in) {
     MediaInfo info;
+    int videoStreams = 0;
     std::wstring cmd = L"\"" + ffmpeg + L"\" -hide_banner -nostdin -i";
     AppendQuoted(cmd, in);
     RunProcess(ffmpeg, cmd, [&](std::string_view line) {
@@ -186,8 +188,10 @@ MediaInfo Probe(const std::wstring& ffmpeg, const std::wstring& in) {
         }
         if (line.find("Stream #") == std::string_view::npos) return;
         if (line.find(": Video: ") != std::string_view::npos) {
-            if (info.video.empty() && line.find("(attached pic)") == std::string_view::npos)
-                info.video = CodecAfter(line, ": Video: ");
+            bool cover = line.find("(attached pic)") != std::string_view::npos;
+            if (cover && info.coverIndex < 0) info.coverIndex = videoStreams;
+            if (!cover && info.video.empty()) info.video = CodecAfter(line, ": Video: ");
+            ++videoStreams;
         } else if (line.find(": Audio: ") != std::string_view::npos) {
             info.audio.push_back(CodecAfter(line, ": Audio: "));
         }
@@ -287,6 +291,35 @@ VideoPlan VideoArgs(const std::wstring& target, const MediaInfo& info, bool allo
     return plan;
 }
 
+// Audio targets (also used to extract the sound from a video): first audio track only.
+// Copies the stream when it's already in the target codec; keeps album art in MP3/M4A/FLAC.
+VideoPlan AudioArgs(const std::wstring& target, const MediaInfo& info, bool allowCopy) {
+    const std::string a = info.audio.empty() ? std::string() : info.audio[0];
+    bool copy = false;
+    std::wstring enc;
+    if (target == L"mp3")       { copy = a == "mp3";                    enc = L"-c:a libmp3lame -q:a 2"; }
+    else if (target == L"m4a")  { copy = OneOf(a, { "aac", "alac" });   enc = L"-c:a aac -b:a 192k"; }
+    else if (target == L"aac")  { copy = a == "aac";                    enc = L"-c:a aac -b:a 192k"; }
+    else if (target == L"wav")  { copy = a.rfind("pcm_", 0) == 0;       enc = L"-c:a pcm_s16le"; }
+    else if (target == L"flac") { copy = a == "flac";                   enc = L"-c:a flac"; }
+    else if (target == L"ogg")  { copy = a == "vorbis";                 enc = L"-c:a libvorbis -q:a 5"; }
+    else if (target == L"opus") { copy = a == "opus";                   enc = L"-c:a libopus -b:a 128k"; }
+    copy = copy && allowCopy;
+
+    VideoPlan plan;
+    plan.args = L"-map 0:a:0 ";
+    plan.args += copy ? L"-c:a copy" : enc;
+    plan.copies = copy;
+    bool coverTarget = target == L"mp3" || target == L"m4a" || target == L"flac";
+    if (allowCopy && coverTarget && info.coverIndex >= 0) {
+        plan.args += L" -map 0:v:" + std::to_wstring(info.coverIndex) + L" -c:v copy -disposition:v:0 attached_pic";
+        plan.copies = true;   // if the art can't be stored, the retry drops it
+    }
+    if (target == L"mp3") plan.args += L" -id3v2_version 3";
+    if (target == L"m4a") plan.args += L" -movflags +faststart";
+    return plan;
+}
+
 // ------------------------------------------------------------------ the batch
 
 struct Job {
@@ -357,19 +390,23 @@ void Worker(Batch& b, unsigned worker) {
 
         std::wstring tail;
         DWORD code;
-        if (!conveer::InvolvesVideo(job.src, b.target)) {
+        if (!conveer::IsTimed(job.src, b.target)) {
             code = Convert(b, i, worker, job.input, out, ImageArgs(fmt.id), 0, tail);
         } else {
             MediaInfo info = Probe(b.ffmpeg, job.input);
-            if (conveer::kFormats[b.target].kind == conveer::Kind::Image) {   // video -> GIF
+            auto planFor = fmt.kind == conveer::Kind::Audio ? AudioArgs : VideoArgs;
+            if (fmt.kind == conveer::Kind::Image) {   // video -> GIF
                 code = Convert(b, i, worker, job.input, out, kVideoToGif, info.duration, tail);
+            } else if (fmt.kind == conveer::Kind::Audio && info.audio.empty()) {
+                code = 1;
+                tail = L"This file has no audio track.";
             } else {
-                VideoPlan plan = VideoArgs(fmt.id, info, true);
+                VideoPlan plan = planFor(fmt.id, info, true);
                 code = Convert(b, i, worker, job.input, out, plan.args, info.duration, tail);
                 if (code != 0 && plan.copies && !b.cancelled) {
                     // Copying streams failed (odd timestamps, unusual codec flags...): re-encode instead.
                     { std::lock_guard<std::mutex> lock(b.mu); b.progress[i] = 0; }
-                    code = Convert(b, i, worker, job.input, out, VideoArgs(fmt.id, info, false).args,
+                    code = Convert(b, i, worker, job.input, out, planFor(fmt.id, info, false).args,
                                    info.duration, tail);
                 }
             }
@@ -435,17 +472,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         MessageBoxW(nullptr, L"ffmpeg.exe was not found next to Conveer.exe or on PATH.", kAppName, MB_ICONERROR);
         return 3;
     }
-    bool anyVideo = false;
+    bool anyVideo = false, anyTimed = false;
     for (auto& f : files) {
         int src = conveer::FormatFromPath(f);
         if (!conveer::CanConvert(src, target)) continue;
         b.jobs.push_back({ f, src });
         anyVideo = anyVideo || conveer::InvolvesVideo(src, target);
+        anyTimed = anyTimed || conveer::IsTimed(src, target);
     }
     if (b.jobs.empty()) return 0;
     b.progress.assign(b.jobs.size(), 0.0);
 
-    // FFmpeg already uses every core for video, so run those one at a time.
+    // FFmpeg already uses every core for video, so run those one at a time; images and audio run 4 at once.
     unsigned threads = anyVideo ? 1 : std::thread::hardware_concurrency();
     threads = threads == 0 ? 2 : (threads > 4 ? 4 : threads);
     if (threads > b.jobs.size()) threads = static_cast<unsigned>(b.jobs.size());
@@ -455,7 +493,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Progress window (Explorer's own copy-style dialog) for anything that may take a while.
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IProgressDialog* dlg = nullptr;
-    if (anyVideo || b.jobs.size() > 10) {
+    if (anyTimed || b.jobs.size() > 10) {
         if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
             std::wstring line1 = L"Converting to " + std::wstring(conveer::kFormats[target].label);
             dlg->SetTitle(kAppName);

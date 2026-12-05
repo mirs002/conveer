@@ -71,6 +71,17 @@
             <desktop5:ItemType Type=".mts"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
             <desktop5:ItemType Type=".m2ts"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
             <desktop5:ItemType Type=".3gp"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".mp3"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".m4a"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".aac"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".wav"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".flac"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".ogg"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".oga"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".opus"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".wma"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".aif"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".aiff"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <com:Extension Category="windows.comServer">
