@@ -8,7 +8,7 @@
 
 namespace conveer {
 
-enum class Kind { Image, Video, Audio };
+enum class Kind { Image, Video, Audio, Document, Sheet };
 
 struct Format {
     const wchar_t* id;          // used on the converter's command line: --to <id>
@@ -51,28 +51,51 @@ inline constexpr Format kFormats[] = {
     // Audio inputs only
     { L"wma",  L"WMA",  nullptr,  Kind::Audio, { L".wma" } },
     { L"aiff", L"AIFF", nullptr,  Kind::Audio, { L".aif", L".aiff" } },
+    // Text documents (converted by LibreOffice)
+    { L"pdf",  L"PDF",  L".pdf",  Kind::Document, { L".pdf" } },
+    { L"docx", L"DOCX", L".docx", Kind::Document, { L".docx" } },
+    { L"doc",  L"DOC",  L".doc",  Kind::Document, { L".doc" } },
+    { L"odt",  L"ODT",  L".odt",  Kind::Document, { L".odt" } },
+    { L"rtf",  L"RTF",  L".rtf",  Kind::Document, { L".rtf" } },
+    { L"txt",  L"TXT",  L".txt",  Kind::Document, { L".txt" } },
+    { L"html", L"HTML", L".html", Kind::Document, { L".html", L".htm" } },
+    // Spreadsheets (converted by LibreOffice)
+    { L"xlsx", L"XLSX", L".xlsx", Kind::Sheet, { L".xlsx" } },
+    { L"xls",  L"XLS",  L".xls",  Kind::Sheet, { L".xls" } },
+    { L"ods",  L"ODS",  L".ods",  Kind::Sheet, { L".ods" } },
+    { L"csv",  L"CSV",  L".csv",  Kind::Sheet, { L".csv" } },
 };
 
 inline constexpr int kFormatCount = static_cast<int>(sizeof(kFormats) / sizeof(kFormats[0]));
 
-inline bool IsGif(int f) { return _wcsicmp(kFormats[f].id, L"gif") == 0; }
+inline bool Is(int f, const wchar_t* id) { return _wcsicmp(kFormats[f].id, id) == 0; }
+inline bool IsGif(int f) { return Is(f, L"gif"); }
+
+// Documents and spreadsheets need LibreOffice.
+inline bool IsOffice(int f) {
+    return kFormats[f].kind == Kind::Document || kFormats[f].kind == Kind::Sheet;
+}
 
 // Whether a file of format `src` can be converted to format `dst`.
-//   same kind -> any other format of that kind,
+//   same kind -> any other format of that kind (PDF is a text document),
 //   video -> GIF (animated) or any audio format (extracts the sound),
-//   GIF -> MP4/WEBM (animated GIF to video).
+//   GIF -> MP4/WEBM (animated GIF to video),
+//   spreadsheet -> PDF, and PDF -> DOCX only.
 inline bool CanConvert(int src, int dst) {
     if (src < 0 || dst < 0 || src == dst || !kFormats[dst].outExt) return false;
     Kind s = kFormats[src].kind, d = kFormats[dst].kind;
+    if (Is(src, L"pdf")) return Is(dst, L"docx");
+    if (s == Kind::Sheet && Is(dst, L"pdf")) return true;
     if (s == d) return true;
     if (s == Kind::Video) return IsGif(dst) || d == Kind::Audio;
-    if (s == Kind::Image) return IsGif(src) && (_wcsicmp(kFormats[dst].id, L"mp4") == 0 || _wcsicmp(kFormats[dst].id, L"webm") == 0);
+    if (s == Kind::Image) return IsGif(src) && (Is(dst, L"mp4") || Is(dst, L"webm"));
     return false;
 }
 
 // True when src -> dst involves audio or video: needs probing and can take a while.
 inline bool IsTimed(int src, int dst) {
-    return kFormats[src].kind != Kind::Image || kFormats[dst].kind != Kind::Image;
+    auto timed = [](int f) { return kFormats[f].kind == Kind::Video || kFormats[f].kind == Kind::Audio; };
+    return timed(src) || timed(dst);
 }
 
 // True when src -> dst involves video (FFmpeg uses all cores, so run these one at a time).

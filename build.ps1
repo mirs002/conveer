@@ -16,9 +16,9 @@ New-Item -ItemType Directory -Force "$root\build\obj" | Out-Null
 
 $common = '/nologo /std:c++17 /EHsc /O2 /MT /W4 /permissive- /wd4324 /DUNICODE /D_UNICODE /Fo:build\obj\'
 $steps = @(
-    "cl $common /LD src\shell\ConveerShellExt.cpp /Fe:build\ConveerShellExt.dll /link /DEF:src\shell\ConveerShellExt.def shlwapi.lib shell32.lib ole32.lib runtimeobject.lib",
+    "cl $common /LD src\shell\ConveerShellExt.cpp /Fe:build\ConveerShellExt.dll /link /DEF:src\shell\ConveerShellExt.def shlwapi.lib shell32.lib ole32.lib advapi32.lib runtimeobject.lib",
     "rc /nologo /fo build\obj\Conveer.res src\app\Conveer.rc",
-    "cl $common src\app\Conveer.cpp build\obj\Conveer.res /Fe:build\Conveer.exe /link /SUBSYSTEM:WINDOWS shell32.lib user32.lib ole32.lib /MANIFEST:EMBED /MANIFESTINPUT:src\app\Conveer.manifest"
+    "cl $common src\app\Conveer.cpp build\obj\Conveer.res /Fe:build\Conveer.exe /link /SUBSYSTEM:WINDOWS shell32.lib user32.lib ole32.lib shlwapi.lib advapi32.lib /MANIFEST:EMBED /MANIFESTINPUT:src\app\Conveer.manifest"
 )
 $script = "@echo off`r`ncall `"$vcvars`" >nul 2>&1 || exit /b 1`r`ncd /d `"$root`"`r`n" + (($steps | ForEach-Object { "$_ || exit /b 1" }) -join "`r`n")
 $bat = Join-Path $root 'build\obj\build.cmd'

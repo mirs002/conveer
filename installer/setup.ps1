@@ -66,7 +66,7 @@ Get-ChildItem $here -Recurse -File | Unblock-File
 
 $ffmpeg = Find-Ffmpeg
 if (-not $ffmpeg -and -not (Test-Path "$installDir\ffmpeg.exe")) {
-    Write-Host 'Conveer uses FFmpeg to convert images, and FFmpeg is not installed.'
+    Write-Host 'Conveer uses FFmpeg to convert images, video and audio, and FFmpeg is not installed.'
     $answer = Read-Host 'Install FFmpeg now with winget? [Y/n]'
     if ($answer -notmatch '^\s*n') {
         if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
@@ -78,6 +78,28 @@ if (-not $ffmpeg -and -not (Test-Path "$installDir\ffmpeg.exe")) {
     if (-not $ffmpeg) {
         Write-Warning 'Continuing without FFmpeg. Conversions will fail until you install it and run Install again.'
     }
+}
+
+# Documents (PDF, Word, Excel...) are optional and need LibreOffice. The menu shows document
+# entries only once it's installed, so it can also be added later.
+$officeKey = Get-ItemProperty 'HKLM:\SOFTWARE\LibreOffice\UNO\InstallPath' -ErrorAction SilentlyContinue
+$hasOffice = ($officeKey -and (Test-Path (Join-Path $officeKey.'(default)' 'soffice.com'))) -or
+    (Test-Path "$env:ProgramFiles\LibreOffice\program\soffice.com")
+if (-not $hasOffice) {
+    Write-Host ''
+    Write-Host 'Optional: Conveer can also convert documents and spreadsheets (PDF, DOCX, XLSX...)'
+    Write-Host 'if LibreOffice is installed (free, about 350 MB download).'
+    $answer = Read-Host 'Install LibreOffice now with winget? [y/N]'
+    if ($answer -match '^\s*y') {
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget install --id TheDocumentFoundation.LibreOffice --exact --accept-package-agreements --accept-source-agreements
+        } else {
+            Write-Warning 'winget is not available. Get LibreOffice from https://www.libreoffice.org'
+        }
+    } else {
+        Write-Host 'Skipped. Install LibreOffice any time to enable documents; no need to rerun Install.'
+    }
+    Write-Host ''
 }
 
 Write-Host 'Installing Conveer...'
@@ -99,4 +121,4 @@ Add-AppxPackage -Path (Join-Path $here 'Conveer.msix') -ExternalLocation $instal
 Restart-Explorer
 
 Write-Host ''
-Write-Host 'Done! Right-click an image, video or audio file and choose "Convert to".'
+Write-Host 'Done! Right-click an image, video, audio file or document and choose "Convert to".'

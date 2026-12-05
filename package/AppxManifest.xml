@@ -82,6 +82,18 @@
             <desktop5:ItemType Type=".wma"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
             <desktop5:ItemType Type=".aif"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
             <desktop5:ItemType Type=".aiff"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".pdf"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".docx"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".doc"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".odt"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".rtf"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".txt"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".html"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".htm"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".xlsx"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".xls"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".ods"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".csv"><desktop5:Verb Id="ConveerConvertTo" Clsid="8AA13BFC-6F5B-491B-87D3-0283B345F5C8" /></desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
         <com:Extension Category="windows.comServer">

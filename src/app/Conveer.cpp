@@ -13,6 +13,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <shlwapi.h>
+#include <wininet.h>
 #include <atomic>
 #include <cstdlib>
 #include <functional>
@@ -24,6 +26,7 @@
 #include <vector>
 
 #include "../shared/Formats.h"
+#include "../shared/LibreOffice.h"
 
 namespace {
 
@@ -106,10 +109,12 @@ std::vector<std::wstring> ReadList(const std::wstring& path) {
     return files;
 }
 
-// ------------------------------------------------------------------ running ffmpeg
+// ------------------------------------------------------------------ running ffmpeg / LibreOffice
 
-// Runs a hidden process, calling onLine for every line of its stdout+stderr.
-// While it runs, its handle is stored in *slot (under slotMutex) so it can be killed on Cancel.
+// Runs a hidden process, calling onLine for every line of its stdout+stderr, and returns once
+// the process and every child holding its output pipe (LibreOffice's soffice.bin) are done.
+// The process runs in a job object; while it runs the job is stored in *slot (under slotMutex)
+// so Cancel can kill the whole process tree with TerminateJobObject.
 DWORD RunProcess(const std::wstring& exe, std::wstring cmd, const std::function<void(std::string_view)>& onLine,
                  HANDLE* slot = nullptr, std::mutex* slotMutex = nullptr) {
     SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
@@ -117,21 +122,29 @@ DWORD RunProcess(const std::wstring& exe, std::wstring cmd, const std::function<
     if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) return GetLastError();
     SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
 
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (job) SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+
     STARTUPINFOW si{ sizeof(si) };
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdOutput = writePipe;
     si.hStdError = writePipe;
     PROCESS_INFORMATION pi{};
-    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
                              nullptr, nullptr, &si, &pi);
     CloseHandle(writePipe);
     if (!ok) {
         DWORD err = GetLastError();
         CloseHandle(readPipe);
-        onLine("could not start ffmpeg");
+        if (job) CloseHandle(job);
+        onLine("could not start the conversion engine");
         return err ? err : 1;
     }
-    if (slot) { std::lock_guard<std::mutex> lock(*slotMutex); *slot = pi.hProcess; }
+    if (job) AssignProcessToJobObject(job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    if (slot && job) { std::lock_guard<std::mutex> lock(*slotMutex); *slot = job; }
 
     std::string pending;
     char buf[4096];
@@ -154,6 +167,7 @@ DWORD RunProcess(const std::wstring& exe, std::wstring cmd, const std::function<
     if (slot) { std::lock_guard<std::mutex> lock(*slotMutex); *slot = nullptr; }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    if (job) CloseHandle(job);
     return code;
 }
 
@@ -329,12 +343,13 @@ struct Job {
 
 struct Batch {
     std::wstring ffmpeg;
+    std::wstring soffice;                // LibreOffice, for documents
     int target;
     std::vector<Job> jobs;
 
     std::mutex mu;                       // guards everything below
     std::vector<double> progress;        // 0..1 per job
-    std::vector<HANDLE> running;         // ffmpeg process per worker (for Cancel)
+    std::vector<HANDLE> running;         // job object of the running engine per worker (for Cancel)
     std::vector<std::wstring> failures;
     std::wstring current;                // file shown in the progress window
     size_t started = 0;
@@ -372,6 +387,97 @@ DWORD Convert(Batch& b, size_t index, unsigned worker, const std::wstring& in, c
     return code;
 }
 
+// ------------------------------------------------------------------ documents (LibreOffice)
+
+// LibreOffice export filter ("ext:Filter name:options") for each document target.
+std::wstring OfficeExportFilter(const std::wstring& target) {
+    if (target == L"docx") return L"docx:MS Word 2007 XML";
+    if (target == L"doc")  return L"doc:MS Word 97";
+    if (target == L"rtf")  return L"rtf:Rich Text Format";
+    if (target == L"txt")  return L"txt:Text (encoded):UTF8";
+    if (target == L"html") return L"html:HTML (StarWriter):UTF8";
+    if (target == L"xlsx") return L"xlsx:Calc MS Excel 2007 XML";
+    if (target == L"xls")  return L"xls:MS Excel 97";
+    if (target == L"csv")  return L"csv:Text - txt - csv (StarCalc):44,34,76";    // comma, quotes when needed, UTF-8
+    return target;   // pdf, odt, ods: LibreOffice picks the right exporter
+}
+
+// Import filter to force, where LibreOffice would otherwise open the file in the wrong app.
+std::wstring OfficeImportFilter(const std::wstring& source) {
+    if (source == L"pdf")  return L"writer_pdf_import";               // as an editable Writer document
+    if (source == L"html") return L"HTML (StarWriter)";               // Writer, not Writer/Web
+    if (source == L"csv")  return L"Text - txt - csv (StarCalc):44,34,76,1";
+    return {};
+}
+
+// A private LibreOffice profile: keeps conversions independent of (and working alongside)
+// a LibreOffice window the user has open. Created on first use, which makes that run slower.
+std::wstring OfficeProfileUrl() {
+    wchar_t local[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) return {};
+    std::wstring dir = std::wstring(local) + L"\\Conveer\\LibreOfficeProfile";
+    wchar_t url[INTERNET_MAX_URL_LENGTH];
+    DWORD len = ARRAYSIZE(url);
+    if (FAILED(UrlCreateFromPathW(dir.c_str(), url, &len, 0))) return {};
+    return url;
+}
+
+// Converts in a scratch folder (LibreOffice names the output itself and would overwrite),
+// then moves the result to `out`. Extra files (e.g. images of an HTML export) go next to it.
+DWORD ConvertOffice(Batch& b, unsigned worker, const Job& job, const std::wstring& out, std::wstring& tail) {
+    const std::wstring target = conveer::kFormats[b.target].id;
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    std::wstring scratch = std::wstring(tmp) + L"Conveer-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                           std::to_wstring(worker);
+    CreateDirectoryW(scratch.c_str(), nullptr);
+
+    std::wstring cmd = L"\"" + b.soffice + L"\" --headless --norestore --nolockcheck --nodefault --nologo";
+    std::wstring profile = OfficeProfileUrl();
+    if (!profile.empty()) AppendQuoted(cmd, L"-env:UserInstallation=" + profile);
+    cmd += L" --convert-to";
+    AppendQuoted(cmd, OfficeExportFilter(target));
+    std::wstring infilter = OfficeImportFilter(conveer::kFormats[job.src].id);
+    if (!infilter.empty()) AppendQuoted(cmd, L"--infilter=" + infilter);
+    cmd += L" --outdir";
+    AppendQuoted(cmd, scratch);
+    AppendQuoted(cmd, job.input);
+
+    std::vector<std::string> last;
+    DWORD code = RunProcess(b.soffice, cmd, [&](std::string_view line) {
+        last.emplace_back(line);
+        if (last.size() > 3) last.erase(last.begin());
+    }, &b.running[worker], &b.mu);
+
+    // Move what LibreOffice produced. Its main output is <input stem><target ext>.
+    std::wstring stem = FileName(job.input);
+    stem = stem.substr(0, stem.find_last_of(L'.'));
+    std::wstring produced = scratch + L"\\" + stem + conveer::kFormats[b.target].outExt;
+    std::wstring outDir = out.substr(0, out.find_last_of(L'\\'));
+    bool moved = !b.cancelled && FileExists(produced) &&
+                 MoveFileExW(produced.c_str(), out.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW((scratch + L"\\*").c_str(), &fd);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring extra = scratch + L"\\" + fd.cFileName;
+            if (moved) MoveFileExW(extra.c_str(), (outDir + L"\\" + fd.cFileName).c_str(), MOVEFILE_COPY_ALLOWED);
+            DeleteFileW(extra.c_str());   // no-op if it was moved
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    RemoveDirectoryW(scratch.c_str());
+
+    if (moved) return 0;
+    tail.clear();
+    for (auto& l : last) { if (!tail.empty()) tail += L"\n"; tail += Widen(l); }
+    if (tail.empty() || code == 0) tail = L"LibreOffice could not convert this file. It may be damaged or password-protected.";
+    return code ? code : 1;
+}
+
+// ------------------------------------------------------------------ workers
+
 void Worker(Batch& b, unsigned worker) {
     const conveer::Format& fmt = conveer::kFormats[b.target];
     for (size_t i; !b.cancelled && (i = b.next++) < b.jobs.size();) {
@@ -390,7 +496,9 @@ void Worker(Batch& b, unsigned worker) {
 
         std::wstring tail;
         DWORD code;
-        if (!conveer::IsTimed(job.src, b.target)) {
+        if (conveer::IsOffice(job.src)) {
+            code = ConvertOffice(b, worker, job, out, tail);
+        } else if (!conveer::IsTimed(job.src, b.target)) {
             code = Convert(b, i, worker, job.input, out, ImageArgs(fmt.id), 0, tail);
         } else {
             MediaInfo info = Probe(b.ffmpeg, job.input);
@@ -467,24 +575,39 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     Batch b;
     b.target = target;
-    b.ffmpeg = FindFfmpeg();
-    if (b.ffmpeg.empty()) {
-        MessageBoxW(nullptr, L"ffmpeg.exe was not found next to Conveer.exe or on PATH.", kAppName, MB_ICONERROR);
-        return 3;
-    }
-    bool anyVideo = false, anyTimed = false;
+    bool anyVideo = false, anyTimed = false, anyOffice = false, anyMedia = false;
     for (auto& f : files) {
         int src = conveer::FormatFromPath(f);
         if (!conveer::CanConvert(src, target)) continue;
         b.jobs.push_back({ f, src });
         anyVideo = anyVideo || conveer::InvolvesVideo(src, target);
         anyTimed = anyTimed || conveer::IsTimed(src, target);
+        anyOffice = anyOffice || conveer::IsOffice(src);
+        anyMedia = anyMedia || !conveer::IsOffice(src);
     }
     if (b.jobs.empty()) return 0;
     b.progress.assign(b.jobs.size(), 0.0);
 
-    // FFmpeg already uses every core for video, so run those one at a time; images and audio run 4 at once.
-    unsigned threads = anyVideo ? 1 : std::thread::hardware_concurrency();
+    if (anyMedia) {
+        b.ffmpeg = FindFfmpeg();
+        if (b.ffmpeg.empty()) {
+            MessageBoxW(nullptr, L"ffmpeg.exe was not found next to Conveer.exe or on PATH.", kAppName, MB_ICONERROR);
+            return 3;
+        }
+    }
+    if (anyOffice) {
+        b.soffice = conveer::FindLibreOffice();
+        if (b.soffice.empty()) {
+            MessageBoxW(nullptr, L"Converting documents needs LibreOffice, which isn't installed.\n\n"
+                                 L"Install it from https://www.libreoffice.org or with:\nwinget install TheDocumentFoundation.LibreOffice",
+                        kAppName, MB_ICONERROR);
+            return 3;
+        }
+    }
+
+    // FFmpeg already uses every core for video, and LibreOffice shares one profile, so those run
+    // one at a time; images and audio run 4 at once.
+    unsigned threads = (anyVideo || anyOffice) ? 1 : std::thread::hardware_concurrency();
     threads = threads == 0 ? 2 : (threads > 4 ? 4 : threads);
     if (threads > b.jobs.size()) threads = static_cast<unsigned>(b.jobs.size());
     b.running.assign(threads, nullptr);
@@ -493,7 +616,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // Progress window (Explorer's own copy-style dialog) for anything that may take a while.
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     IProgressDialog* dlg = nullptr;
-    if (anyTimed || b.jobs.size() > 10) {
+    if (anyTimed || anyOffice || b.jobs.size() > 10) {
         if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
             std::wstring line1 = L"Converting to " + std::wstring(conveer::kFormats[target].label);
             dlg->SetTitle(kAppName);
@@ -523,7 +646,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             dlg->SetLine(2, L"Cancelling...", FALSE, nullptr);
             std::lock_guard<std::mutex> lock(b.mu);
             for (HANDLE h : b.running)
-                if (h) TerminateProcess(h, 1);
+                if (h) TerminateJobObject(h, 1);
         }
     }
     for (auto& t : pool) t.join();

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../shared/Formats.h"
+#include "../shared/LibreOffice.h"
 
 using namespace Microsoft::WRL;
 
@@ -171,9 +172,15 @@ public:
     // or already is. E.g. images + videos together only offer GIF.
     IFACEMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* state) override {
         bool present[conveer::kFormatCount] = {};
+        int officeState = -1;   // documents need LibreOffice; look it up only if one is selected
         for (auto& p : GetPaths(items)) {
             int f = conveer::FormatFromPath(p);
-            if (f >= 0) present[f] = true;
+            if (f < 0) continue;
+            if (conveer::IsOffice(f)) {
+                if (officeState < 0) officeState = conveer::FindLibreOffice().empty() ? 0 : 1;
+                if (officeState == 0) continue;   // treated like an unsupported file
+            }
+            present[f] = true;
         }
         m_targets.clear();
         for (int t = 0; t < conveer::kFormatCount; ++t) {

@@ -2,11 +2,12 @@
 
 # Conveer
 
-Convert images, videos and audio straight from the Windows 11 right-click menu.
+Convert images, videos, audio and documents straight from the Windows 11 right-click menu.
 
 Right-click a `.png` → **Convert to ▸** → **WEBP**, and `photo.webp` appears next to the original.
 Right-click a `.mkv` → **Convert to ▸** → **MP4**, and `clip.mp4` appears next to it.
 Right-click a `.mp4` → **Convert to ▸** → **MP3**, and you get its soundtrack as `clip.mp3`.
+Right-click a `.docx` → **Convert to ▸** → **PDF**, and `report.pdf` appears next to it.
 The entry lives in the new Windows 11 menu itself, not behind "Show more options".
 
 ```
@@ -33,8 +34,13 @@ photo.png  (right-click)
 | **Videos** | MP4 (`.mp4` `.m4v`), MKV, WEBM, MOV, AVI, plus WMV, FLV, MPG (`.mpg` `.mpeg`), MTS (`.mts` `.m2ts`), 3GP | MP4, MKV, WEBM, MOV, AVI, an animated GIF, or any audio format (extracts the sound) |
 | **Audio** | MP3, M4A, AAC, WAV, FLAC, OGG (`.ogg` `.oga`), OPUS, plus WMA, AIFF (`.aif` `.aiff`) | MP3, M4A, AAC, WAV, FLAC, OGG, OPUS |
 | **Animated GIF** | GIF | MP4 or WEBM, as well as the image formats |
+| **Documents** \* | DOCX, DOC, ODT, RTF, TXT, HTML (`.html` `.htm`) | PDF or any other document format |
+| **Spreadsheets** \* | XLSX, XLS, ODS, CSV | PDF or any other spreadsheet format |
+| **PDF** \* | PDF | DOCX (see the note under Documents) |
 
-The submenu only lists what makes sense for the whole selection: a PNG offers every image format except PNG, images *and* videos together offer just GIF, and videos *and* audio together offer the audio formats.
+\* Needs [LibreOffice](https://www.libreoffice.org) (free). Without it these files get no menu entry.
+
+The submenu only lists what makes sense for the whole selection: a PNG offers every image format except PNG, images *and* videos together offer just GIF, videos *and* audio together offer the audio formats, and documents *and* spreadsheets together offer PDF.
 
 ### General
 
@@ -65,6 +71,16 @@ The submenu only lists what makes sense for the whole selection: a PNG offers ev
 - **From a video**, the first audio track is extracted. Videos without sound give a clear "no audio track" message.
 - Lossy → lossless (e.g. MP3 → FLAC) works but can't restore lost quality; it only makes the file bigger.
 
+### Documents and spreadsheets
+
+- **Done by LibreOffice**, running invisibly in the background with its own private profile, so it works even while you have LibreOffice open. The first conversion after installing takes 10–15 seconds while that profile is created; after that it's about a second per file.
+- Files are converted one at a time, with the progress window and Cancel.
+- **PDF → DOCX is rough.** A PDF stores positioned text, not paragraphs, so the DOCX gets every line in its own text box. The text is all there and it looks like the PDF, but it's awkward to edit. For a cleaner result open the PDF in Microsoft Word, which rebuilds paragraphs.
+- **Spreadsheets → CSV** export the first sheet only, as UTF-8 with commas. CSV input is read the same way.
+- **Spreadsheets → PDF** use LibreOffice's default print layout, which adds the sheet name as a header and the page number as a footer.
+- **TXT** output is UTF-8. **HTML** output keeps images as separate files next to it.
+- Password-protected or damaged files fail with a message instead of hanging.
+
 ## Getting the context menu entry
 
 You need **Windows 11**. Nothing else has to be installed first.
@@ -72,10 +88,11 @@ You need **Windows 11**. Nothing else has to be installed first.
 1. Download `Conveer-<version>.zip` from the [latest release](https://github.com/mirs002/conveer/releases/latest).
 2. Extract the whole zip somewhere (don't run it from inside the zip).
 3. Double-click **`Install.cmd`**.
-   - If FFmpeg (the engine that does the conversion) isn't installed, it offers to install it with winget. Press Enter to accept.
+   - If FFmpeg (the engine for images, video and audio) isn't installed, it offers to install it with winget. Press Enter to accept.
+   - If LibreOffice isn't installed, it asks whether to install it for document support (optional, about 350 MB). You can also install LibreOffice later; the document entries appear as soon as it's there.
    - Windows asks for admin permission **once**, to trust the Conveer package certificate.
    - Explorer restarts so the new entry shows up.
-4. Right-click any supported image, video or audio file → **Convert to** → pick a format.
+4. Right-click any supported file → **Convert to** → pick a format.
 
 If Windows shows *"Windows protected your PC"* when you open `Install.cmd`, click **More info → Run anyway**.
 
@@ -93,7 +110,7 @@ Download the new release and run its `Install.cmd`. It replaces the old version.
 
 ### Uninstalling
 
-Double-click **`Uninstall.cmd`** in the release folder. It removes the menu entry, the program folder and the certificate (one admin prompt). FFmpeg is left installed. Remove it with `winget uninstall Gyan.FFmpeg` if you don't need it.
+Double-click **`Uninstall.cmd`** in the release folder. It removes the menu entry, the program folder and the certificate (one admin prompt). FFmpeg and LibreOffice are left installed. Remove them with `winget uninstall Gyan.FFmpeg` / `winget uninstall TheDocumentFoundation.LibreOffice` if you don't need them.
 
 ## Why the certificate and package?
 
@@ -107,6 +124,7 @@ Conveer uses a *sparse package*: a tiny signed package that holds only a manifes
 
 - [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) with the **Desktop development with C++** workload and the **Windows 11 SDK**
 - [FFmpeg](https://www.gyan.dev/ffmpeg/builds/)
+- [LibreOffice](https://www.libreoffice.org), optional, for documents
 
 With winget:
 
@@ -116,6 +134,10 @@ winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet -
 
 ```powershell
 winget install --id Gyan.FFmpeg
+```
+
+```powershell
+winget install --id TheDocumentFoundation.LibreOffice
 ```
 
 ### Build and install
@@ -159,6 +181,7 @@ Sign every release with the **same certificate**, so people who installed an ear
 | [`src/shell/ConveerShellExt.cpp`](src/shell/ConveerShellExt.cpp) | COM `IExplorerCommand` handler that Explorer loads. It draws "Convert to" and its submenu and launches the converter. |
 | [`src/app/Conveer.cpp`](src/app/Conveer.cpp) | Converter: runs FFmpeg once per file (stream copy or re-encode for video), with a progress window for long jobs. |
 | [`src/shared/Formats.h`](src/shared/Formats.h) | The format table shared by both. |
+| [`src/shared/LibreOffice.h`](src/shared/LibreOffice.h) | Finds LibreOffice (used for documents) from the registry or Program Files. |
 | [`package/AppxManifest.xml`](package/AppxManifest.xml) | Sparse package manifest: registers the handler for each file extension. |
 | [`installer/`](installer) | What ships in the release zip next to the binaries: `setup.ps1` (install/uninstall), `Install.cmd`, `Uninstall.cmd`, `README.txt`. |
 | [`build.ps1`](build.ps1) | Compiles the DLL and exe. |
