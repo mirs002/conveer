@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sparse package: gives the files in the install folder (the "external location")
+  package identity so Windows 11 shows our IExplorerCommand in the top-level menu.
+  Publisher must match the signing certificate's subject (install.ps1 keeps them in sync).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
+
+  <Identity Name="FengoConvert" Publisher="CN=FengoConvert Dev" Version="1.0.0.0" ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>FengoConvert</DisplayName>
+    <PublisherDisplayName>FengoConvert</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22000.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+
+  <Applications>
+    <Application Id="FengoConvert" Executable="FengoConvert.exe"
+                 uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="FengoConvert" Description="Convert files from the Explorer context menu"
+                          BackgroundColor="transparent" AppListEntry="none"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <!-- One ItemType per supported input extension (keep in sync with src/shared/Formats.h). -->
+            <desktop5:ItemType Type=".png"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".jpg"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".jpeg"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".jfif"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".webp"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".avif"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".gif"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".bmp"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".tif"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".tiff"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+            <desktop5:ItemType Type=".ico"><desktop5:Verb Id="FengoConvertTo" Clsid="CB1C7861-21FD-46C0-8BDE-344549CE14A4" /></desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="FengoConvert context menu">
+              <com:Class Id="CB1C7861-21FD-46C0-8BDE-344549CE14A4" Path="FengoShellExt.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

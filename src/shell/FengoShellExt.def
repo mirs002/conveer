@@ -1,0 +1,4 @@
+LIBRARY FengoShellExt
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
