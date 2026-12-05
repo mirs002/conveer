@@ -1,12 +1,12 @@
 // Shared format table used by both the shell extension and the converter app.
 // To add a format: add a row here, add its extension(s) to package/AppxManifest.xml,
-// and (if needed) give it encoder arguments in src/app/FengoConvert.cpp.
+// and (if needed) give it encoder arguments in src/app/Conveer.cpp.
 #pragma once
 #include <cwchar>
 #include <cwctype>
 #include <string>
 
-namespace fengo {
+namespace conveer {
 
 struct Format {
     const wchar_t* id;          // used on the converter's command line: --to <id>
@@ -46,4 +46,4 @@ inline int FormatFromId(const wchar_t* id) {
     return -1;
 }
 
-} // namespace fengo
+} // namespace conveer

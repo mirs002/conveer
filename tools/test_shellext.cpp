@@ -1,4 +1,4 @@
-// Drives FengoShellExt.dll the way Explorer does: GetState -> GetTitle -> EnumSubCommands,
+// Drives ConveerShellExt.dll the way Explorer does: GetState -> GetTitle -> EnumSubCommands,
 // then optionally invokes one subcommand.
 //   test_shellext.exe <dll> <file> [subcommand-label-to-invoke]
 #include <windows.h>
@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <string>
 
-static const CLSID kClsid = { 0xCB1C7861, 0x21FD, 0x46C0, { 0x8B, 0xDE, 0x34, 0x45, 0x49, 0xCE, 0x14, 0xA4 } };
+static const CLSID kClsid = { 0x8AA13BFC, 0x6F5B, 0x491B, { 0x87, 0xD3, 0x02, 0x83, 0xB3, 0x45, 0xF5, 0xC8 } };
 
 int wmain(int argc, wchar_t** argv) {
     if (argc < 3) { wprintf(L"usage: test_shellext <dll> <file> [invoke-label]\n"); return 2; }

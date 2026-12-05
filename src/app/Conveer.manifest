@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.0.0.0" name="FengoConvert.App" />
+  <assemblyIdentity version="1.0.0.0" name="Conveer.App" />
   <!-- Ties the exe to the sparse package (values must match package/AppxManifest.xml). -->
   <msix xmlns="urn:schemas-microsoft-com:msix.v1"
-        publisher="CN=FengoConvert Dev"
-        packageName="FengoConvert"
-        applicationId="FengoConvert" />
+        publisher="CN=Conveer Dev"
+        packageName="Conveer"
+        applicationId="Conveer" />
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>

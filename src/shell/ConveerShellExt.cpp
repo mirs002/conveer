@@ -1,8 +1,8 @@
-// FengoConvert Windows 11 context menu handler.
+// Conveer Windows 11 context menu handler.
 //
 // Explorer creates RootCommand (registered in package/AppxManifest.xml) for supported
 // file types. It shows "Convert to" with a submenu of target formats; picking one
-// launches FengoConvert.exe (installed next to this DLL) with the selected files.
+// launches Conveer.exe (installed next to this DLL) with the selected files.
 
 #include <windows.h>
 #include <shobjidl_core.h>
@@ -55,11 +55,11 @@ void AppendQuoted(std::wstring& cmd, const std::wstring& arg) {
 }
 
 HRESULT LaunchConverter(int target, const std::vector<std::wstring>& files) {
-    std::wstring exe = ModuleDir() + L"\\FengoConvert.exe";
+    std::wstring exe = ModuleDir() + L"\\Conveer.exe";
     std::wstring cmd;
     AppendQuoted(cmd, exe);
     cmd += L" --to ";
-    cmd += fengo::kFormats[target].id;
+    cmd += conveer::kFormats[target].id;
 
     size_t total = cmd.size();
     for (auto& f : files) total += f.size() + 3;
@@ -69,7 +69,7 @@ HRESULT LaunchConverter(int target, const std::vector<std::wstring>& files) {
     } else {
         // Too many files for one command line: hand them over in a UTF-16 list file.
         wchar_t tempDir[MAX_PATH], listPath[MAX_PATH];
-        if (!GetTempPathW(MAX_PATH, tempDir) || !GetTempFileNameW(tempDir, L"fgc", 0, listPath))
+        if (!GetTempPathW(MAX_PATH, tempDir) || !GetTempFileNameW(tempDir, L"cvr", 0, listPath))
             return HRESULT_FROM_WIN32(GetLastError());
         HANDLE h = CreateFileW(listPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
         if (h == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
@@ -109,13 +109,13 @@ public:
     explicit ConvertToCommand(int target) : m_target(target) {}
 
     IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* name) override {
-        return SHStrDupW(fengo::kFormats[m_target].label, name);
+        return SHStrDupW(conveer::kFormats[m_target].label, name);
     }
 
     IFACEMETHODIMP Invoke(IShellItemArray* items, IBindCtx*) override {
         std::vector<std::wstring> files;
         for (auto& p : GetPaths(items)) {
-            int src = fengo::FormatFromPath(p);
+            int src = conveer::FormatFromPath(p);
             if (src >= 0 && src != m_target) files.push_back(std::move(p));
         }
         if (files.empty()) return S_OK;
@@ -154,7 +154,7 @@ private:
 } // namespace
 
 // Must match the Clsid in package/AppxManifest.xml.
-class __declspec(uuid("CB1C7861-21FD-46C0-8BDE-344549CE14A4")) RootCommand final
+class __declspec(uuid("8AA13BFC-6F5B-491B-87D3-0283B345F5C8")) RootCommand final
     : public CommandBase<RootCommand> {
 public:
     IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* name) override {
@@ -162,7 +162,7 @@ public:
     }
 
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* icon) override {
-        std::wstring path = ModuleDir() + L"\\FengoConvert.exe,0";
+        std::wstring path = ModuleDir() + L"\\Conveer.exe,0";
         return SHStrDupW(path.c_str(), icon);
     }
 
@@ -171,7 +171,7 @@ public:
         int common = -2;  // -2: nothing seen yet, -1: mixed formats
         bool any = false;
         for (auto& p : GetPaths(items)) {
-            int f = fengo::FormatFromPath(p);
+            int f = conveer::FormatFromPath(p);
             if (f < 0) continue;
             any = true;
             common = (common == -2 || common == f) ? f : -1;
@@ -189,7 +189,7 @@ public:
     IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** out) override {
         *out = nullptr;
         std::vector<ComPtr<IExplorerCommand>> cmds;
-        for (int i = 0; i < fengo::kFormatCount; ++i) {
+        for (int i = 0; i < conveer::kFormatCount; ++i) {
             if (i == m_exclude) continue;
             auto cmd = Make<ConvertToCommand>(i);
             if (!cmd) return E_OUTOFMEMORY;

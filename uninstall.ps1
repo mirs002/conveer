@@ -1,11 +1,11 @@
-# Removes the FengoConvert package and install folder.
+# Removes the Conveer package and install folder.
 # -RemoveCertificate also deletes the dev signing cert (needs a UAC prompt for the machine store).
 param([switch]$RemoveCertificate)
 $ErrorActionPreference = 'Stop'
-$subject = 'CN=FengoConvert Dev'
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\FengoConvert'
+$subject = 'CN=Conveer Dev'
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\Conveer'
 
-Get-AppxPackage -Name FengoConvert | Remove-AppxPackage
+Get-AppxPackage -Name Conveer | Remove-AppxPackage
 # Explorer may still hold the DLL; restart it so the folder can be deleted.
 Stop-Process -Name explorer -Force; Start-Process explorer
 Start-Sleep -Seconds 2
@@ -20,4 +20,4 @@ if ($RemoveCertificate) {
             "Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object { @($list) -contains `$_.Thumbprint } | Remove-Item")
     }
 }
-Write-Host 'FengoConvert removed.'
+Write-Host 'Conveer removed.'

@@ -1,4 +1,4 @@
-# FengoConvert
+# Conveer
 
 Convert images straight from the Windows 11 right-click menu.
 
@@ -34,23 +34,23 @@ photo.png  (right-click)
 
 You need **Windows 11**. Nothing else has to be installed first.
 
-1. Download `FengoConvert-<version>.zip` from the [latest release](https://github.com/mirs002/fengoconvert/releases/latest).
+1. Download `Conveer-<version>.zip` from the [latest release](https://github.com/mirs002/conveer/releases/latest).
 2. Extract the whole zip somewhere (don't run it from inside the zip).
 3. Double-click **`Install.cmd`**.
    - If FFmpeg (the engine that does the conversion) isn't installed, it offers to install it with winget. Press Enter to accept.
-   - Windows asks for admin permission **once**, to trust the FengoConvert package certificate.
+   - Windows asks for admin permission **once**, to trust the Conveer package certificate.
    - Explorer restarts so the new entry shows up.
 4. Right-click any supported image → **Convert to** → pick a format.
 
 If Windows shows *"Windows protected your PC"* when you open `Install.cmd`, click **More info → Run anyway**.
 
-The program is installed to `%LOCALAPPDATA%\Programs\FengoConvert`. You can delete the extracted folder afterwards.
+The program is installed to `%LOCALAPPDATA%\Programs\Conveer`. You can delete the extracted folder afterwards.
 
 ### Menu entry not showing?
 
 - Make sure you right-clicked a supported file type (see Features).
 - Explorer caches the menu. Sign out and back in, or run `Install.cmd` again.
-- Check the package is registered: `Get-AppxPackage FengoConvert` in PowerShell should show `Status : Ok`.
+- Check the package is registered: `Get-AppxPackage Conveer` in PowerShell should show `Status : Ok`.
 
 ### Updating
 
@@ -64,7 +64,7 @@ Double-click **`Uninstall.cmd`** in the release folder. It removes the menu entr
 
 Windows 11 only puts entries from **packaged apps** in the new top-level context menu. Plain registry entries (the classic method) end up hidden under "Show more options".
 
-FengoConvert uses a *sparse package*: a tiny signed package that holds only a manifest. It tells Windows "the menu handler lives in this normal folder". Windows only installs signed packages, and this one is self-signed, so the installer adds its certificate (`FengoConvert.cer`, public part only) to your PC's *Trusted People* store. That lets Windows install packages signed with it; it isn't used for anything else, and `Uninstall.cmd` removes it.
+Conveer uses a *sparse package*: a tiny signed package that holds only a manifest. It tells Windows "the menu handler lives in this normal folder". Windows only installs signed packages, and this one is self-signed, so the installer adds its certificate (`Conveer.cer`, public part only) to your PC's *Trusted People* store. That lets Windows install packages signed with it; it isn't used for anything else, and `Uninstall.cmd` removes it.
 
 ## Building from source
 
@@ -87,14 +87,14 @@ winget install --id Gyan.FFmpeg
 ### Build and install
 
 ```powershell
-git clone https://github.com/mirs002/fengoconvert.git
-cd fengoconvert
+git clone https://github.com/mirs002/conveer.git
+cd conveer
 .\install.ps1
 ```
 
-`install.ps1` runs `package.ps1`, which builds everything, signs the package and stages an install folder in `build\dist\FengoConvert`. It then runs that folder's `setup.ps1`, the same installer that ships in the release zip.
+`install.ps1` runs `package.ps1`, which builds everything, signs the package and stages an install folder in `build\dist\Conveer`. It then runs that folder's `setup.ps1`, the same installer that ships in the release zip.
 
-The first run creates a self-signed certificate `CN=FengoConvert Dev` in your user certificate store and uses it to sign the package. Its private key never leaves your PC.
+The first run creates a self-signed certificate `CN=Conveer Dev` in your user certificate store and uses it to sign the package. Its private key never leaves your PC.
 
 If PowerShell refuses to run the scripts, allow local scripts for your account once:
 
@@ -110,25 +110,25 @@ To remove a developer install, run `.\uninstall.ps1` (add `-RemoveCertificate` t
 .\package.ps1 -Zip -Version 1.1.0
 ```
 
-This bumps the version in `package\AppxManifest.xml`, builds, signs, and writes `build\dist\FengoConvert-1.1.0.zip`. Commit the version change, then publish the zip:
+This bumps the version in `package\AppxManifest.xml`, builds, signs, and writes `build\dist\Conveer-1.1.0.zip`. Commit the version change, then publish the zip:
 
 ```powershell
-gh release create v1.1.0 build\dist\FengoConvert-1.1.0.zip --title "FengoConvert 1.1.0" --generate-notes
+gh release create v1.1.0 build\dist\Conveer-1.1.0.zip --title "Conveer 1.1.0" --generate-notes
 ```
 
-Sign every release with the **same certificate**, so people who installed an earlier version don't get a second trust prompt. It lives in `Cert:\CurrentUser\My` on the machine that made the first release. To move it, export it with its private key: `certmgr.msc` → Personal → Certificates → *FengoConvert Dev* → All Tasks → Export.
+Sign every release with the **same certificate**, so people who installed an earlier version don't get a second trust prompt. It lives in `Cert:\CurrentUser\My` on the machine that made the first release. To move it, export it with its private key: `certmgr.msc` → Personal → Certificates → *Conveer Dev* → All Tasks → Export.
 
 ## How it works
 
 | File | Role |
 |---|---|
-| [`src/shell/FengoShellExt.cpp`](src/shell/FengoShellExt.cpp) | COM `IExplorerCommand` handler that Explorer loads. It draws "Convert to" and its submenu and launches the converter. |
-| [`src/app/FengoConvert.cpp`](src/app/FengoConvert.cpp) | Windowless converter: runs FFmpeg once per file with the right encoder settings. |
+| [`src/shell/ConveerShellExt.cpp`](src/shell/ConveerShellExt.cpp) | COM `IExplorerCommand` handler that Explorer loads. It draws "Convert to" and its submenu and launches the converter. |
+| [`src/app/Conveer.cpp`](src/app/Conveer.cpp) | Windowless converter: runs FFmpeg once per file with the right encoder settings. |
 | [`src/shared/Formats.h`](src/shared/Formats.h) | The format table shared by both. |
 | [`package/AppxManifest.xml`](package/AppxManifest.xml) | Sparse package manifest: registers the handler for each file extension. |
 | [`installer/`](installer) | What ships in the release zip next to the binaries: `setup.ps1` (install/uninstall), `Install.cmd`, `Uninstall.cmd`, `README.txt`. |
 | [`build.ps1`](build.ps1) | Compiles the DLL and exe. |
-| [`package.ps1`](package.ps1) | Build + sign the package + stage `build\dist\FengoConvert` (and the zip with `-Zip`). |
+| [`package.ps1`](package.ps1) | Build + sign the package + stage `build\dist\Conveer` (and the zip with `-Zip`). |
 | [`install.ps1`](install.ps1) / [`uninstall.ps1`](uninstall.ps1) | Developer install (package + run `setup.ps1`) and removal. |
 | [`tools/make_icons.py`](tools/make_icons.py) | Generates the icon and package logos. |
 | [`tools/test_shellext.cpp`](tools/test_shellext.cpp) | Test harness that loads the menu DLL the way Explorer does. |
@@ -136,13 +136,13 @@ Sign every release with the **same certificate**, so people who installed an ear
 The converter can also be used from the command line:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\FengoConvert\FengoConvert.exe" --to webp "C:\path\photo.png" "C:\path\other.jpg"
+& "$env:LOCALAPPDATA\Programs\Conveer\Conveer.exe" --to webp "C:\path\photo.png" "C:\path\other.jpg"
 ```
 
 ## Adding a format
 
 1. Add a row to `kFormats` in [`src/shared/Formats.h`](src/shared/Formats.h).
-2. If FFmpeg's defaults aren't right for it, add encoder arguments in `EncoderArgs` in [`src/app/FengoConvert.cpp`](src/app/FengoConvert.cpp).
+2. If FFmpeg's defaults aren't right for it, add encoder arguments in `EncoderArgs` in [`src/app/Conveer.cpp`](src/app/Conveer.cpp).
 3. Add an `ItemType` line for each new input extension in [`package/AppxManifest.xml`](package/AppxManifest.xml).
 4. Run `.\install.ps1`.
 
@@ -152,7 +152,7 @@ The converter can also be used from the command line:
 .\build.ps1
 # build the harness (from a "Developer PowerShell for VS 2022")
 cl /nologo /EHsc /DUNICODE /D_UNICODE tools\test_shellext.cpp /Fe:build\test_shellext.exe /Fo:build\obj\ ole32.lib shell32.lib
-.\build\test_shellext.exe "$env:LOCALAPPDATA\Programs\FengoConvert\FengoShellExt.dll" C:\path\photo.png WEBP
+.\build\test_shellext.exe "$env:LOCALAPPDATA\Programs\Conveer\ConveerShellExt.dll" C:\path\photo.png WEBP
 ```
 
 It prints the menu title, the submenu entries, and invokes the one you name.

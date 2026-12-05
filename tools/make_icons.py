@@ -1,4 +1,4 @@
-"""Generates package/Assets/*.png and FengoConvert.ico (stdlib only).
+"""Generates package/Assets/*.png and Conveer.ico (stdlib only).
 
 Draws a rounded gradient square with two white arrows pointing opposite ways.
 Run: python tools/make_icons.py
@@ -101,7 +101,7 @@ def main():
     for s, data in zip(sizes, images):
         entries += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(data), offset)
         offset += len(data)
-    with open(os.path.join(ASSETS, "FengoConvert.ico"), "wb") as f:
+    with open(os.path.join(ASSETS, "Conveer.ico"), "wb") as f:
         f.write(header + entries + b"".join(images))
     print("icons written to", ASSETS)
 

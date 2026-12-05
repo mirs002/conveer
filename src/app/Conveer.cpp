@@ -1,6 +1,6 @@
-// FengoConvert.exe — converts image files with FFmpeg.
+// Conveer.exe — converts image files with FFmpeg.
 //
-//   FengoConvert.exe --to <format> [--list <utf16-list-file>] [file ...]
+//   Conveer.exe --to <format> [--list <utf16-list-file>] [file ...]
 //
 // Output is written next to each input ("photo.png" -> "photo.webp", or "photo (1).webp"
 // if that exists). Runs without a window; shows a message box only when something fails.
@@ -18,7 +18,7 @@
 
 namespace {
 
-const wchar_t* kAppName = L"FengoConvert";
+const wchar_t* kAppName = L"Conveer";
 
 std::wstring ExeDir() {
     wchar_t buf[MAX_PATH * 4];
@@ -162,7 +162,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::vector<std::wstring> files;
     for (int i = 1; i < argc; ++i) {
         std::wstring a = argv[i];
-        if (a == L"--to" && i + 1 < argc) target = fengo::FormatFromId(argv[++i]);
+        if (a == L"--to" && i + 1 < argc) target = conveer::FormatFromId(argv[++i]);
         else if (a == L"--list" && i + 1 < argc) {
             auto listed = ReadList(argv[++i]);
             files.insert(files.end(), listed.begin(), listed.end());
@@ -171,19 +171,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     LocalFree(argv);
 
     if (target < 0 || files.empty()) {
-        MessageBoxW(nullptr, L"Usage: FengoConvert.exe --to <png|jpg|webp|avif|gif|bmp|tiff|ico> <files...>",
+        MessageBoxW(nullptr, L"Usage: Conveer.exe --to <png|jpg|webp|avif|gif|bmp|tiff|ico> <files...>",
                     kAppName, MB_ICONINFORMATION);
         return 2;
     }
 
     std::wstring ffmpeg = FindFfmpeg();
     if (ffmpeg.empty()) {
-        MessageBoxW(nullptr, L"ffmpeg.exe was not found next to FengoConvert.exe or on PATH.",
+        MessageBoxW(nullptr, L"ffmpeg.exe was not found next to Conveer.exe or on PATH.",
                     kAppName, MB_ICONERROR);
         return 3;
     }
 
-    const fengo::Format& fmt = fengo::kFormats[target];
+    const conveer::Format& fmt = conveer::kFormats[target];
     const std::wstring encoder = EncoderArgs(fmt.id);
 
     std::mutex mu;
@@ -193,7 +193,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     auto worker = [&] {
         for (size_t i; (i = next++) < files.size();) {
             const std::wstring& in = files[i];
-            if (fengo::FormatFromPath(in) < 0) continue;
+            if (conveer::FormatFromPath(in) < 0) continue;
 
             std::wstring out;
             {
