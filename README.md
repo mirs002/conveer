@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="Conveer logo" width="128"></p>
+
 # Conveer
 
 Convert images and videos straight from the Windows 11 right-click menu.
@@ -94,7 +96,6 @@ Conveer uses a *sparse package*: a tiny signed package that holds only a manifes
 
 - [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) with the **Desktop development with C++** workload and the **Windows 11 SDK**
 - [FFmpeg](https://www.gyan.dev/ffmpeg/builds/)
-- Python 3, only if you want to regenerate the icons
 
 With winget:
 
@@ -152,7 +153,7 @@ Sign every release with the **same certificate**, so people who installed an ear
 | [`build.ps1`](build.ps1) | Compiles the DLL and exe. |
 | [`package.ps1`](package.ps1) | Build + sign the package + stage `build\dist\Conveer` (and the zip with `-Zip`). |
 | [`install.ps1`](install.ps1) / [`uninstall.ps1`](uninstall.ps1) | Developer install (package + run `setup.ps1`) and removal. |
-| [`tools/make_icons.py`](tools/make_icons.py) | Generates the icon and package logos. |
+| [`tools/make_icons.ps1`](tools/make_icons.ps1) | Generates the app icon and package logos from [`assets/logo.png`](assets/logo.png). Run it after changing the logo. |
 | [`tools/test_shellext.cpp`](tools/test_shellext.cpp) | Test harness that loads the menu DLL the way Explorer does. |
 
 The converter can also be used from the command line:

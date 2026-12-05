@@ -9,7 +9,7 @@ if (-not $vs) { throw 'The C++ build tools (VC.Tools.x86.x64) are not installed.
 $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
 
 if (-not (Test-Path "$root\package\Assets\Conveer.ico")) {
-    python "$root\tools\make_icons.py"
+    & "$root\tools\make_icons.ps1"
 }
 
 New-Item -ItemType Directory -Force "$root\build\obj" | Out-Null
