@@ -30,14 +30,51 @@ photo.png  (right-click)
 - **Transparency kept** in PNG, WEBP, GIF, TIFF, BMP and ICO. JPG and AVIF can't store it here, so transparent areas are filled with white.
 - ICO output is scaled down to fit 256×256, the largest size the format allows.
 
-## Requirements
+## Getting the context menu entry
 
-- Windows 11 (the top-level menu entry is a Windows 11 feature)
+You need **Windows 11**. Nothing else has to be installed first.
+
+1. Download `FengoConvert-<version>.zip` from the [latest release](https://github.com/mirs002/fengoconvert/releases/latest).
+2. Extract the whole zip somewhere (don't run it from inside the zip).
+3. Double-click **`Install.cmd`**.
+   - If FFmpeg (the engine that does the conversion) isn't installed, it offers to install it with winget. Press Enter to accept.
+   - Windows asks for admin permission **once**, to trust the FengoConvert package certificate.
+   - Explorer restarts so the new entry shows up.
+4. Right-click any supported image → **Convert to** → pick a format.
+
+If Windows shows *"Windows protected your PC"* when you open `Install.cmd`, click **More info → Run anyway**.
+
+The program is installed to `%LOCALAPPDATA%\Programs\FengoConvert`. You can delete the extracted folder afterwards.
+
+### Menu entry not showing?
+
+- Make sure you right-clicked a supported file type (see Features).
+- Explorer caches the menu. Sign out and back in, or run `Install.cmd` again.
+- Check the package is registered: `Get-AppxPackage FengoConvert` in PowerShell should show `Status : Ok`.
+
+### Updating
+
+Download the new release and run its `Install.cmd`. It replaces the old version.
+
+### Uninstalling
+
+Double-click **`Uninstall.cmd`** in the release folder. It removes the menu entry, the program folder and the certificate (one admin prompt). FFmpeg is left installed. Remove it with `winget uninstall Gyan.FFmpeg` if you don't need it.
+
+## Why the certificate and package?
+
+Windows 11 only puts entries from **packaged apps** in the new top-level context menu. Plain registry entries (the classic method) end up hidden under "Show more options".
+
+FengoConvert uses a *sparse package*: a tiny signed package that holds only a manifest. It tells Windows "the menu handler lives in this normal folder". Windows only installs signed packages, and this one is self-signed, so the installer adds its certificate (`FengoConvert.cer`, public part only) to your PC's *Trusted People* store. That lets Windows install packages signed with it; it isn't used for anything else, and `Uninstall.cmd` removes it.
+
+## Building from source
+
+### Requirements
+
 - [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) with the **Desktop development with C++** workload and the **Windows 11 SDK**
-- [FFmpeg](https://www.gyan.dev/ffmpeg/builds/), which does the actual conversion
+- [FFmpeg](https://www.gyan.dev/ffmpeg/builds/)
 - Python 3, only if you want to regenerate the icons
 
-The quickest way to install the tools is with winget:
+With winget:
 
 ```powershell
 winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --includeRecommended"
@@ -47,61 +84,39 @@ winget install --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet -
 winget install --id Gyan.FFmpeg
 ```
 
-## Getting the context menu entry
-
-1. **Clone and build**
-
-   ```powershell
-   git clone https://github.com/mirs002/fengoconvert.git
-   cd fengoconvert
-   .\build.ps1
-   ```
-
-   This produces `build\FengoConvert.exe` and `build\FengoShellExt.dll`.
-
-2. **Install**
-
-   ```powershell
-   .\install.ps1 -RestartExplorer
-   ```
-
-   The script:
-   - copies the program, the menu extension and `ffmpeg.exe` to `%LOCALAPPDATA%\Programs\FengoConvert`
-   - creates a self-signed certificate called `CN=FengoConvert Dev` (first run only) and trusts it on this PC. **You'll see one admin (UAC) prompt for this.**
-   - builds and signs a small package and registers it with Windows
-   - restarts Explorer so the menu picks it up
-
-   If PowerShell refuses to run the script, allow local scripts for your account once:
-
-   ```powershell
-   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-   ```
-
-3. **Use it:** right-click any supported image → **Convert to** → pick a format.
-
-### Menu entry not showing?
-
-- Make sure you right-clicked a supported file type (see Features).
-- Explorer caches the menu. Sign out and back in, or run `.\install.ps1 -RestartExplorer` again.
-- Check the package is registered: `Get-AppxPackage FengoConvert` should show `Status : Ok`.
-
-### Updating
-
-Pull the latest code, then run `.\build.ps1` and `.\install.ps1 -RestartExplorer` again. The install script removes the old version first.
-
-### Uninstalling
+### Build and install
 
 ```powershell
-.\uninstall.ps1 -RemoveCertificate
+git clone https://github.com/mirs002/fengoconvert.git
+cd fengoconvert
+.\install.ps1
 ```
 
-This removes the package, the install folder, and (with `-RemoveCertificate`) the signing certificate. It restarts Explorer.
+`install.ps1` runs `package.ps1`, which builds everything, signs the package and stages an install folder in `build\dist\FengoConvert`. It then runs that folder's `setup.ps1`, the same installer that ships in the release zip.
 
-## Why the certificate and package?
+The first run creates a self-signed certificate `CN=FengoConvert Dev` in your user certificate store and uses it to sign the package. Its private key never leaves your PC.
 
-Windows 11 only puts entries from **packaged apps** in the new top-level context menu. Plain registry entries (the classic method) end up hidden under "Show more options".
+If PowerShell refuses to run the scripts, allow local scripts for your account once:
 
-FengoConvert uses a *sparse package*: a tiny signed package that holds only a manifest. It tells Windows "the menu handler lives in this normal folder". Windows only accepts signed packages, so the install script signs it with a certificate made on your own PC and trusts that certificate locally. The certificate is only used to sign this package.
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+To remove a developer install, run `.\uninstall.ps1` (add `-RemoveCertificate` to delete the signing certificate too).
+
+### Making a release
+
+```powershell
+.\package.ps1 -Zip -Version 1.1.0
+```
+
+This bumps the version in `package\AppxManifest.xml`, builds, signs, and writes `build\dist\FengoConvert-1.1.0.zip`. Commit the version change, then publish the zip:
+
+```powershell
+gh release create v1.1.0 build\dist\FengoConvert-1.1.0.zip --title "FengoConvert 1.1.0" --generate-notes
+```
+
+Sign every release with the **same certificate**, so people who installed an earlier version don't get a second trust prompt. It lives in `Cert:\CurrentUser\My` on the machine that made the first release. To move it, export it with its private key: `certmgr.msc` → Personal → Certificates → *FengoConvert Dev* → All Tasks → Export.
 
 ## How it works
 
@@ -111,7 +126,10 @@ FengoConvert uses a *sparse package*: a tiny signed package that holds only a ma
 | [`src/app/FengoConvert.cpp`](src/app/FengoConvert.cpp) | Windowless converter: runs FFmpeg once per file with the right encoder settings. |
 | [`src/shared/Formats.h`](src/shared/Formats.h) | The format table shared by both. |
 | [`package/AppxManifest.xml`](package/AppxManifest.xml) | Sparse package manifest: registers the handler for each file extension. |
-| [`build.ps1`](build.ps1) / [`install.ps1`](install.ps1) / [`uninstall.ps1`](uninstall.ps1) | Build, package + sign + register, remove. |
+| [`installer/`](installer) | What ships in the release zip next to the binaries: `setup.ps1` (install/uninstall), `Install.cmd`, `Uninstall.cmd`, `README.txt`. |
+| [`build.ps1`](build.ps1) | Compiles the DLL and exe. |
+| [`package.ps1`](package.ps1) | Build + sign the package + stage `build\dist\FengoConvert` (and the zip with `-Zip`). |
+| [`install.ps1`](install.ps1) / [`uninstall.ps1`](uninstall.ps1) | Developer install (package + run `setup.ps1`) and removal. |
 | [`tools/make_icons.py`](tools/make_icons.py) | Generates the icon and package logos. |
 | [`tools/test_shellext.cpp`](tools/test_shellext.cpp) | Test harness that loads the menu DLL the way Explorer does. |
 
@@ -126,7 +144,7 @@ The converter can also be used from the command line:
 1. Add a row to `kFormats` in [`src/shared/Formats.h`](src/shared/Formats.h).
 2. If FFmpeg's defaults aren't right for it, add encoder arguments in `EncoderArgs` in [`src/app/FengoConvert.cpp`](src/app/FengoConvert.cpp).
 3. Add an `ItemType` line for each new input extension in [`package/AppxManifest.xml`](package/AppxManifest.xml).
-4. Run `.\build.ps1` and `.\install.ps1 -RestartExplorer`.
+4. Run `.\install.ps1`.
 
 ## Testing the menu handler without Explorer
 
