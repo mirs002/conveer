@@ -99,4 +99,4 @@ Add-AppxPackage -Path (Join-Path $here 'Conveer.msix') -ExternalLocation $instal
 Restart-Explorer
 
 Write-Host ''
-Write-Host 'Done! Right-click an image and choose "Convert to".'
+Write-Host 'Done! Right-click an image or video and choose "Convert to".'

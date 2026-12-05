@@ -116,7 +116,7 @@ public:
         std::vector<std::wstring> files;
         for (auto& p : GetPaths(items)) {
             int src = conveer::FormatFromPath(p);
-            if (src >= 0 && src != m_target) files.push_back(std::move(p));
+            if (conveer::CanConvert(src, m_target)) files.push_back(std::move(p));
         }
         if (files.empty()) return S_OK;
         return LaunchConverter(m_target, files);
@@ -167,17 +167,25 @@ public:
     }
 
     // EnumSubCommands doesn't receive the selection, so remember what GetState saw.
+    // Offers each target that every selected (supported) file can be converted to,
+    // or already is. E.g. images + videos together only offer GIF.
     IFACEMETHODIMP GetState(IShellItemArray* items, BOOL, EXPCMDSTATE* state) override {
-        int common = -2;  // -2: nothing seen yet, -1: mixed formats
-        bool any = false;
+        bool present[conveer::kFormatCount] = {};
         for (auto& p : GetPaths(items)) {
             int f = conveer::FormatFromPath(p);
-            if (f < 0) continue;
-            any = true;
-            common = (common == -2 || common == f) ? f : -1;
+            if (f >= 0) present[f] = true;
         }
-        m_exclude = common >= 0 ? common : -1;
-        *state = any ? ECS_ENABLED : ECS_HIDDEN;
+        m_targets.clear();
+        for (int t = 0; t < conveer::kFormatCount; ++t) {
+            bool ok = true, someoneConverts = false;
+            for (int s = 0; s < conveer::kFormatCount && ok; ++s) {
+                if (!present[s] || s == t) continue;
+                if (conveer::CanConvert(s, t)) someoneConverts = true;
+                else ok = false;
+            }
+            if (ok && someoneConverts) m_targets.push_back(t);
+        }
+        *state = m_targets.empty() ? ECS_HIDDEN : ECS_ENABLED;
         return S_OK;
     }
 
@@ -189,8 +197,7 @@ public:
     IFACEMETHODIMP EnumSubCommands(IEnumExplorerCommand** out) override {
         *out = nullptr;
         std::vector<ComPtr<IExplorerCommand>> cmds;
-        for (int i = 0; i < conveer::kFormatCount; ++i) {
-            if (i == m_exclude) continue;
+        for (int i : m_targets) {
             auto cmd = Make<ConvertToCommand>(i);
             if (!cmd) return E_OUTOFMEMORY;
             cmds.push_back(cmd);
@@ -201,7 +208,7 @@ public:
     }
 
 private:
-    int m_exclude = -1;
+    std::vector<int> m_targets;
 };
 
 CoCreatableClass(RootCommand)

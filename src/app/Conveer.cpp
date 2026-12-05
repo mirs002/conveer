@@ -1,16 +1,25 @@
-// Conveer.exe — converts image files with FFmpeg.
+// Conveer.exe — converts images and videos with FFmpeg.
 //
 //   Conveer.exe --to <format> [--list <utf16-list-file>] [file ...]
 //
-// Output is written next to each input ("photo.png" -> "photo.webp", or "photo (1).webp"
-// if that exists). Runs without a window; shows a message box only when something fails.
+// Output is written next to each input ("clip.mkv" -> "clip.mp4", or "clip (1).mp4" if that
+// exists). Image batches run silently; anything involving video (or more than 10 files) shows
+// a progress window with Cancel. A message box appears only when something fails.
+//
+// Video conversions copy the existing streams into the new container when the target supports
+// their codecs (e.g. MKV with H.264 -> MP4 takes seconds), and re-encode otherwise.
 
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <atomic>
+#include <cstdlib>
+#include <functional>
+#include <initializer_list>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -19,6 +28,8 @@
 namespace {
 
 const wchar_t* kAppName = L"Conveer";
+
+// ------------------------------------------------------------------ small helpers
 
 std::wstring ExeDir() {
     wchar_t buf[MAX_PATH * 4];
@@ -55,71 +66,7 @@ void AppendQuoted(std::wstring& cmd, const std::wstring& arg) {
     cmd += L'"';
 }
 
-// Filter that puts the image on a white background (for formats without usable alpha).
-constexpr const wchar_t* kFlattenWhite =
-    L"format=rgba,split[a][b];[a]drawbox=c=white@1:replace=1:t=fill[bg];[bg][b]overlay=format=auto";
-
-// Encoder arguments placed between the input and the output path.
-std::wstring EncoderArgs(const std::wstring& target) {
-    if (target == L"png")
-        return L"-frames:v 1 -update 1";
-    if (target == L"jpg")
-        return std::wstring(L"-frames:v 1 -update 1 -filter_complex \"") + kFlattenWhite +
-               L",format=yuvj444p\" -q:v 2";
-    if (target == L"webp")
-        return L"-c:v libwebp -quality 90 -loop 0";
-    if (target == L"avif")
-        return std::wstring(L"-frames:v 1 -filter_complex \"") + kFlattenWhite +
-               L",format=yuv420p\" -c:v libaom-av1 -still-picture 1 -crf 28 -cpu-used 6";
-    if (target == L"gif")
-        return L"-filter_complex \"split[a][b];[a]palettegen=reserve_transparent=1[p];"
-               L"[b][p]paletteuse=alpha_threshold=128\" -loop 0";
-    if (target == L"bmp")
-        return L"-frames:v 1 -update 1 -pix_fmt bgra";
-    if (target == L"tiff")
-        return L"-frames:v 1 -update 1";
-    if (target == L"ico")
-        return L"-frames:v 1 -update 1 -vf \"scale='min(256,iw)':'min(256,ih)':"
-               L"force_original_aspect_ratio=decrease,format=bgra\"";
-    return L"";
-}
-
-// Runs ffmpeg hidden; returns exit code and collects stderr into `log`.
-DWORD RunHidden(const std::wstring& exe, std::wstring cmd, std::string& log) {
-    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
-    HANDLE readPipe = nullptr, writePipe = nullptr;
-    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) return GetLastError();
-    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
-
-    STARTUPINFOW si{ sizeof(si) };
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = nullptr;
-    si.hStdOutput = writePipe;
-    si.hStdError = writePipe;
-    PROCESS_INFORMATION pi{};
-    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
-                             nullptr, nullptr, &si, &pi);
-    CloseHandle(writePipe);
-    if (!ok) {
-        DWORD err = GetLastError();
-        CloseHandle(readPipe);
-        log = "could not start ffmpeg";
-        return err ? err : 1;
-    }
-    char buf[4096];
-    DWORD n = 0;
-    while (ReadFile(readPipe, buf, sizeof(buf), &n, nullptr) && n > 0)
-        if (log.size() < 8192) log.append(buf, n);
-    CloseHandle(readPipe);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return code;
-}
-
-std::wstring Widen(const std::string& s) {
+std::wstring Widen(std::string_view s) {
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
     std::wstring w(n, L'\0');
@@ -130,6 +77,12 @@ std::wstring Widen(const std::string& s) {
 std::wstring FileName(const std::wstring& p) {
     size_t s = p.find_last_of(L"\\/");
     return s == std::wstring::npos ? p : p.substr(s + 1);
+}
+
+bool OneOf(const std::string& value, std::initializer_list<const char*> list) {
+    for (const char* v : list)
+        if (value == v) return true;
+    return false;
 }
 
 std::vector<std::wstring> ReadList(const std::wstring& path) {
@@ -153,6 +106,306 @@ std::vector<std::wstring> ReadList(const std::wstring& path) {
     return files;
 }
 
+// ------------------------------------------------------------------ running ffmpeg
+
+// Runs a hidden process, calling onLine for every line of its stdout+stderr.
+// While it runs, its handle is stored in *slot (under slotMutex) so it can be killed on Cancel.
+DWORD RunProcess(const std::wstring& exe, std::wstring cmd, const std::function<void(std::string_view)>& onLine,
+                 HANDLE* slot = nullptr, std::mutex* slotMutex = nullptr) {
+    SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+    HANDLE readPipe = nullptr, writePipe = nullptr;
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 0)) return GetLastError();
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{ sizeof(si) };
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = writePipe;
+    si.hStdError = writePipe;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                             nullptr, nullptr, &si, &pi);
+    CloseHandle(writePipe);
+    if (!ok) {
+        DWORD err = GetLastError();
+        CloseHandle(readPipe);
+        onLine("could not start ffmpeg");
+        return err ? err : 1;
+    }
+    if (slot) { std::lock_guard<std::mutex> lock(*slotMutex); *slot = pi.hProcess; }
+
+    std::string pending;
+    char buf[4096];
+    DWORD n = 0;
+    while (ReadFile(readPipe, buf, sizeof(buf), &n, nullptr) && n > 0) {
+        pending.append(buf, n);
+        size_t start = 0, end;
+        while ((end = pending.find_first_of("\r\n", start)) != std::string::npos) {
+            if (end > start) onLine(std::string_view(pending).substr(start, end - start));
+            start = end + 1;
+        }
+        pending.erase(0, start);
+    }
+    if (!pending.empty()) onLine(pending);
+    CloseHandle(readPipe);
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    if (slot) { std::lock_guard<std::mutex> lock(*slotMutex); *slot = nullptr; }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code;
+}
+
+struct MediaInfo {
+    double duration = 0;              // seconds, 0 if unknown
+    std::string video;                // codec of the first real video stream
+    std::vector<std::string> audio;   // codecs of all audio streams
+};
+
+// Codec name following "Video: " / "Audio: " in ffmpeg's stream listing.
+std::string CodecAfter(std::string_view line, std::string_view key) {
+    size_t p = line.find(key);
+    if (p == std::string_view::npos) return {};
+    p += key.size();
+    size_t e = line.find_first_of(" ,(", p);
+    return std::string(line.substr(p, e == std::string_view::npos ? std::string_view::npos : e - p));
+}
+
+// "ffmpeg -i file" with no output prints the container/stream summary we need (no ffprobe required).
+MediaInfo Probe(const std::wstring& ffmpeg, const std::wstring& in) {
+    MediaInfo info;
+    std::wstring cmd = L"\"" + ffmpeg + L"\" -hide_banner -nostdin -i";
+    AppendQuoted(cmd, in);
+    RunProcess(ffmpeg, cmd, [&](std::string_view line) {
+        size_t d = line.find("Duration: ");
+        if (d != std::string_view::npos) {
+            int h = 0, m = 0; double s = 0;
+            std::string t(line.substr(d + 10, 11));
+            if (sscanf_s(t.c_str(), "%d:%d:%lf", &h, &m, &s) == 3) info.duration = h * 3600 + m * 60 + s;
+        }
+        if (line.find("Stream #") == std::string_view::npos) return;
+        if (line.find(": Video: ") != std::string_view::npos) {
+            if (info.video.empty() && line.find("(attached pic)") == std::string_view::npos)
+                info.video = CodecAfter(line, ": Video: ");
+        } else if (line.find(": Audio: ") != std::string_view::npos) {
+            info.audio.push_back(CodecAfter(line, ": Audio: "));
+        }
+    });
+    return info;
+}
+
+// ------------------------------------------------------------------ encoder settings
+
+// Filter that puts an image on a white background (for formats without usable alpha).
+constexpr const wchar_t* kFlattenWhite =
+    L"format=rgba,split[a][b];[a]drawbox=c=white@1:replace=1:t=fill[bg];[bg][b]overlay=format=auto";
+
+// Image targets: arguments placed between the input and the output path.
+std::wstring ImageArgs(const std::wstring& target) {
+    if (target == L"png")
+        return L"-frames:v 1 -update 1";
+    if (target == L"jpg")
+        return std::wstring(L"-frames:v 1 -update 1 -filter_complex \"") + kFlattenWhite +
+               L",format=yuvj444p\" -q:v 2";
+    if (target == L"webp")
+        return L"-c:v libwebp -quality 90 -loop 0";
+    if (target == L"avif")
+        return std::wstring(L"-frames:v 1 -filter_complex \"") + kFlattenWhite +
+               L",format=yuv420p\" -c:v libaom-av1 -still-picture 1 -crf 28 -cpu-used 6";
+    if (target == L"gif")
+        return L"-filter_complex \"split[a][b];[a]palettegen=reserve_transparent=1[p];"
+               L"[b][p]paletteuse=alpha_threshold=128\" -loop 0";
+    if (target == L"bmp")
+        return L"-frames:v 1 -update 1 -pix_fmt bgra";
+    if (target == L"tiff")
+        return L"-frames:v 1 -update 1";
+    if (target == L"ico")
+        return L"-frames:v 1 -update 1 -vf \"scale='min(256,iw)':'min(256,ih)':"
+               L"force_original_aspect_ratio=decrease,format=bgra\"";
+    return L"";
+}
+
+// Video -> animated GIF: 15 fps, at most 480 px wide, with a generated palette.
+constexpr const wchar_t* kVideoToGif =
+    L"-vf \"fps=15,scale='min(480,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];"
+    L"[b][p]paletteuse=dither=bayer:bayer_scale=4\" -loop 0";
+
+// Even width/height, required by the 4:2:0 encoders below.
+constexpr const wchar_t* kEvenSize = L"-vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\"";
+
+struct VideoPlan {
+    std::wstring args;
+    bool copies = false;  // at least one stream is copied (so a re-encode retry makes sense)
+};
+
+// Video targets: copy each stream if the target container supports its codec, else re-encode.
+VideoPlan VideoArgs(const std::wstring& target, const MediaInfo& info, bool allowCopy) {
+    bool anyV = target == L"mkv", anyA = target == L"mkv";
+    auto videoOk = [&](std::initializer_list<const char*> l) { return anyV || OneOf(info.video, l); };
+    auto audioOk = [&](std::initializer_list<const char*> l) {
+        for (auto& a : info.audio) if (!anyA && !OneOf(a, l)) return false;
+        return true;
+    };
+
+    bool copyV = false, copyA = false;
+    std::wstring encV, encA, extra;
+    if (target == L"mp4" || target == L"mkv" || target == L"mov") {
+        if (target == L"mov") {
+            copyV = videoOk({ "h264", "hevc", "prores", "mjpeg" });
+            copyA = audioOk({ "aac", "alac", "mp3", "pcm_s16le", "pcm_s24le" });
+        } else {
+            // (MPEG-4 Part 2 / Xvid is valid in MP4 but many players won't play it: re-encode.)
+            copyV = videoOk({ "h264", "hevc", "av1" });
+            copyA = audioOk({ "aac", "mp3", "ac3", "eac3" });
+        }
+        encV = std::wstring(L"-c:v libx264 -preset medium -crf 20 -pix_fmt yuv420p ") + kEvenSize;
+        encA = L"-c:a aac -b:a 192k";
+        if (target != L"mkv") extra = L" -movflags +faststart";
+    } else if (target == L"webm") {
+        copyV = videoOk({ "vp8", "vp9", "av1" });
+        copyA = audioOk({ "opus", "vorbis" });
+        encV = std::wstring(L"-c:v libvpx-vp9 -crf 32 -b:v 0 -row-mt 1 -deadline good -cpu-used 4 -pix_fmt yuv420p ") + kEvenSize;
+        encA = L"-c:a libopus -b:a 128k";
+    } else if (target == L"avi") {
+        copyV = videoOk({ "mpeg4", "mjpeg" });
+        copyA = audioOk({ "mp3", "ac3", "pcm_s16le" });
+        encV = std::wstring(L"-c:v mpeg4 -q:v 3 -vtag xvid -pix_fmt yuv420p ") + kEvenSize;
+        encA = L"-c:a libmp3lame -q:a 2";
+    }
+    copyV = copyV && allowCopy && !info.video.empty() && info.video != "gif";
+    copyA = copyA && allowCopy;
+
+    VideoPlan plan;
+    plan.copies = copyV || (copyA && !info.audio.empty());
+    plan.args = L"-map 0:v:0 -map 0:a? ";
+    plan.args += copyV ? L"-c:v copy" : encV;
+    if (copyV && info.video == "hevc" && (target == L"mp4" || target == L"mov")) plan.args += L" -tag:v hvc1";
+    plan.args += L" ";
+    plan.args += copyA ? L"-c:a copy" : encA;
+    plan.args += extra;
+    return plan;
+}
+
+// ------------------------------------------------------------------ the batch
+
+struct Job {
+    std::wstring input;
+    int src;
+};
+
+struct Batch {
+    std::wstring ffmpeg;
+    int target;
+    std::vector<Job> jobs;
+
+    std::mutex mu;                       // guards everything below
+    std::vector<double> progress;        // 0..1 per job
+    std::vector<HANDLE> running;         // ffmpeg process per worker (for Cancel)
+    std::vector<std::wstring> failures;
+    std::wstring current;                // file shown in the progress window
+    size_t started = 0;
+    std::atomic<size_t> next{ 0 };
+    std::atomic<bool> cancelled{ false };
+    std::atomic<unsigned> workersLeft{ 0 };
+};
+
+// Runs one ffmpeg conversion; returns exit code and the last few log lines.
+DWORD Convert(Batch& b, size_t index, unsigned worker, const std::wstring& in, const std::wstring& out,
+              const std::wstring& args, double duration, std::wstring& tail) {
+    std::wstring cmd = L"\"" + b.ffmpeg + L"\" -hide_banner -nostdin -nostats -progress pipe:1 -y -i";
+    AppendQuoted(cmd, in);
+    cmd += L" " + args;
+    AppendQuoted(cmd, out);
+
+    std::vector<std::string> last;
+    DWORD code = RunProcess(b.ffmpeg, cmd, [&](std::string_view line) {
+        // -progress writes "key=value" lines; everything else is ffmpeg's log.
+        bool progressLine = line.find('=') != std::string_view::npos && line.find(' ') == std::string_view::npos;
+        if (progressLine) {
+            if (duration > 0 && line.rfind("out_time_us=", 0) == 0) {
+                double t = std::strtod(std::string(line.substr(12)).c_str(), nullptr) / 1e6;
+                std::lock_guard<std::mutex> lock(b.mu);
+                b.progress[index] = t <= 0 ? 0 : (t >= duration ? 0.99 : t / duration);
+            }
+            return;
+        }
+        last.emplace_back(line);
+        if (last.size() > 3) last.erase(last.begin());
+    }, &b.running[worker], &b.mu);
+
+    tail.clear();
+    for (auto& l : last) { if (!tail.empty()) tail += L"\n"; tail += Widen(l); }
+    return code;
+}
+
+void Worker(Batch& b, unsigned worker) {
+    const conveer::Format& fmt = conveer::kFormats[b.target];
+    for (size_t i; !b.cancelled && (i = b.next++) < b.jobs.size();) {
+        const Job& job = b.jobs[i];
+        std::wstring out;
+        {
+            // Pick the name and reserve it so parallel workers never collide.
+            std::lock_guard<std::mutex> lock(b.mu);
+            out = UniqueOutputPath(job.input, fmt.outExt);
+            HANDLE h = CreateFileW(out.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            ++b.started;
+            b.current = FileName(job.input) + L"  (" + std::to_wstring(b.started) + L" of " +
+                        std::to_wstring(b.jobs.size()) + L")";
+        }
+
+        std::wstring tail;
+        DWORD code;
+        if (!conveer::InvolvesVideo(job.src, b.target)) {
+            code = Convert(b, i, worker, job.input, out, ImageArgs(fmt.id), 0, tail);
+        } else {
+            MediaInfo info = Probe(b.ffmpeg, job.input);
+            if (conveer::kFormats[b.target].kind == conveer::Kind::Image) {   // video -> GIF
+                code = Convert(b, i, worker, job.input, out, kVideoToGif, info.duration, tail);
+            } else {
+                VideoPlan plan = VideoArgs(fmt.id, info, true);
+                code = Convert(b, i, worker, job.input, out, plan.args, info.duration, tail);
+                if (code != 0 && plan.copies && !b.cancelled) {
+                    // Copying streams failed (odd timestamps, unusual codec flags...): re-encode instead.
+                    { std::lock_guard<std::mutex> lock(b.mu); b.progress[i] = 0; }
+                    code = Convert(b, i, worker, job.input, out, VideoArgs(fmt.id, info, false).args,
+                                   info.duration, tail);
+                }
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(b.mu);
+        b.progress[i] = 1;
+        if (code == 0 && !b.cancelled) {
+            SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, out.c_str(), nullptr);
+        } else {
+            DeleteFileW(out.c_str());
+            if (!b.cancelled) {
+                std::wstring msg = FileName(job.input) + L":\n" + (tail.empty() ? L"unknown error" : tail);
+                if (msg.size() > 400) msg = msg.substr(0, 400) + L"...";
+                b.failures.push_back(msg);
+            }
+        }
+    }
+    --b.workersLeft;
+}
+
+void PumpMessages() {
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+std::wstring UsageText() {
+    std::wstring ids;
+    for (auto& f : conveer::kFormats)
+        if (f.outExt) { if (!ids.empty()) ids += L"|"; ids += f.id; }
+    return L"Usage: Conveer.exe --to <" + ids + L"> <files...>";
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -170,75 +423,83 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     LocalFree(argv);
 
-    if (target < 0 || files.empty()) {
-        MessageBoxW(nullptr, L"Usage: Conveer.exe --to <png|jpg|webp|avif|gif|bmp|tiff|ico> <files...>",
-                    kAppName, MB_ICONINFORMATION);
+    if (target < 0 || !conveer::kFormats[target].outExt || files.empty()) {
+        MessageBoxW(nullptr, UsageText().c_str(), kAppName, MB_ICONINFORMATION);
         return 2;
     }
 
-    std::wstring ffmpeg = FindFfmpeg();
-    if (ffmpeg.empty()) {
-        MessageBoxW(nullptr, L"ffmpeg.exe was not found next to Conveer.exe or on PATH.",
-                    kAppName, MB_ICONERROR);
+    Batch b;
+    b.target = target;
+    b.ffmpeg = FindFfmpeg();
+    if (b.ffmpeg.empty()) {
+        MessageBoxW(nullptr, L"ffmpeg.exe was not found next to Conveer.exe or on PATH.", kAppName, MB_ICONERROR);
         return 3;
     }
+    bool anyVideo = false;
+    for (auto& f : files) {
+        int src = conveer::FormatFromPath(f);
+        if (!conveer::CanConvert(src, target)) continue;
+        b.jobs.push_back({ f, src });
+        anyVideo = anyVideo || conveer::InvolvesVideo(src, target);
+    }
+    if (b.jobs.empty()) return 0;
+    b.progress.assign(b.jobs.size(), 0.0);
 
-    const conveer::Format& fmt = conveer::kFormats[target];
-    const std::wstring encoder = EncoderArgs(fmt.id);
-
-    std::mutex mu;
-    std::vector<std::wstring> failures;
-    std::atomic<size_t> next{ 0 };
-
-    auto worker = [&] {
-        for (size_t i; (i = next++) < files.size();) {
-            const std::wstring& in = files[i];
-            if (conveer::FormatFromPath(in) < 0) continue;
-
-            std::wstring out;
-            {
-                // Pick the name and reserve it so parallel workers never collide.
-                std::lock_guard<std::mutex> lock(mu);
-                out = UniqueOutputPath(in, fmt.outExt);
-                HANDLE h = CreateFileW(out.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
-                if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
-            }
-
-            std::wstring cmd = L"\"" + ffmpeg + L"\"";
-            cmd += L" -hide_banner -loglevel error -nostdin -y -i";
-            AppendQuoted(cmd, in);
-            cmd += L" " + encoder;
-            AppendQuoted(cmd, out);
-
-            std::string log;
-            DWORD code = RunHidden(ffmpeg, cmd, log);
-            if (code == 0) {
-                SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, out.c_str(), nullptr);
-            } else {
-                DeleteFileW(out.c_str());
-                std::wstring msg = FileName(in) + L": " + Widen(log);
-                while (!msg.empty() && (msg.back() == L'\n' || msg.back() == L'\r')) msg.pop_back();
-                if (msg.size() > 300) msg = msg.substr(0, 300) + L"...";
-                std::lock_guard<std::mutex> lock(mu);
-                failures.push_back(msg);
-            }
-        }
-    };
-
-    unsigned threads = std::thread::hardware_concurrency();
+    // FFmpeg already uses every core for video, so run those one at a time.
+    unsigned threads = anyVideo ? 1 : std::thread::hardware_concurrency();
     threads = threads == 0 ? 2 : (threads > 4 ? 4 : threads);
-    if (threads > files.size()) threads = static_cast<unsigned>(files.size());
-    std::vector<std::thread> pool;
-    for (unsigned t = 0; t < threads; ++t) pool.emplace_back(worker);
-    for (auto& t : pool) t.join();
+    if (threads > b.jobs.size()) threads = static_cast<unsigned>(b.jobs.size());
+    b.running.assign(threads, nullptr);
+    b.workersLeft = threads;
 
-    if (!failures.empty()) {
-        std::wstring text = std::to_wstring(failures.size()) + L" of " + std::to_wstring(files.size()) +
-                            L" file(s) could not be converted to " + fmt.label + L":\n\n";
-        for (size_t i = 0; i < failures.size() && i < 10; ++i) text += failures[i] + L"\n\n";
-        if (failures.size() > 10) text += L"...and " + std::to_wstring(failures.size() - 10) + L" more.";
+    // Progress window (Explorer's own copy-style dialog) for anything that may take a while.
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IProgressDialog* dlg = nullptr;
+    if (anyVideo || b.jobs.size() > 10) {
+        if (SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
+            std::wstring line1 = L"Converting to " + std::wstring(conveer::kFormats[target].label);
+            dlg->SetTitle(kAppName);
+            dlg->SetLine(1, line1.c_str(), FALSE, nullptr);
+            dlg->StartProgressDialog(nullptr, nullptr, PROGDLG_NORMAL | PROGDLG_AUTOTIME, nullptr);
+        }
+    }
+
+    std::vector<std::thread> pool;
+    for (unsigned t = 0; t < threads; ++t) pool.emplace_back(Worker, std::ref(b), t);
+
+    while (b.workersLeft > 0) {
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, 150, QS_ALLINPUT);
+        PumpMessages();
+        if (!dlg) continue;
+        double sum = 0;
+        std::wstring current;
+        {
+            std::lock_guard<std::mutex> lock(b.mu);
+            for (double p : b.progress) sum += p;
+            current = b.current;
+        }
+        dlg->SetLine(2, current.c_str(), FALSE, nullptr);
+        dlg->SetProgress64(static_cast<ULONGLONG>(sum * 1000), b.jobs.size() * 1000ULL);
+        if (!b.cancelled && dlg->HasUserCancelled()) {
+            b.cancelled = true;
+            dlg->SetLine(2, L"Cancelling...", FALSE, nullptr);
+            std::lock_guard<std::mutex> lock(b.mu);
+            for (HANDLE h : b.running)
+                if (h) TerminateProcess(h, 1);
+        }
+    }
+    for (auto& t : pool) t.join();
+    if (dlg) { dlg->StopProgressDialog(); dlg->Release(); }
+
+    if (!b.failures.empty()) {
+        std::wstring text = std::to_wstring(b.failures.size()) + L" of " + std::to_wstring(b.jobs.size()) +
+                            L" file(s) could not be converted to " + conveer::kFormats[target].label + L":\n\n";
+        for (size_t i = 0; i < b.failures.size() && i < 8; ++i) text += b.failures[i] + L"\n\n";
+        if (b.failures.size() > 8) text += L"...and " + std::to_wstring(b.failures.size() - 8) + L" more.";
         MessageBoxW(nullptr, text.c_str(), kAppName, MB_ICONWARNING);
+        CoUninitialize();
         return 1;
     }
-    return 0;
+    CoUninitialize();
+    return b.cancelled ? 4 : 0;
 }

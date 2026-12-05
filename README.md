@@ -1,8 +1,9 @@
 # Conveer
 
-Convert images straight from the Windows 11 right-click menu.
+Convert images and videos straight from the Windows 11 right-click menu.
 
 Right-click a `.png` → **Convert to ▸** → **WEBP**, and `photo.webp` appears next to the original.
+Right-click a `.mkv` → **Convert to ▸** → **MP4**, and `clip.mp4` appears next to it.
 The entry lives in the new Windows 11 menu itself, not behind "Show more options".
 
 ```
@@ -21,14 +22,35 @@ photo.png  (right-click)
 
 ## Features
 
-- **Formats:** PNG, JPG (`.jpg` `.jpeg` `.jfif`), WEBP, AVIF, GIF, BMP, TIFF (`.tif` `.tiff`), ICO. Any of them converts to any other.
-- The submenu leaves out the file's own format: a PNG offers everything except PNG.
-- **Multiple files:** select several images and convert them all at once (up to 4 in parallel).
+### Formats
+
+| | Converts from | Converts to |
+|---|---|---|
+| **Images** | PNG, JPG (`.jpg` `.jpeg` `.jfif`), WEBP, AVIF, GIF, BMP, TIFF (`.tif` `.tiff`), ICO | any other image format |
+| **Videos** | MP4 (`.mp4` `.m4v`), MKV, WEBM, MOV, AVI, plus WMV, FLV, MPG (`.mpg` `.mpeg`), MTS (`.mts` `.m2ts`), 3GP | MP4, MKV, WEBM, MOV, AVI, or an animated GIF |
+| **Animated GIF** | GIF | MP4 or WEBM, as well as the image formats |
+
+The submenu only lists what makes sense for the selection: a PNG offers every image format except PNG, and a selection of images *and* videos offers just GIF.
+
+### General
+
+- **Multiple files:** select several files and convert them all at once (images run up to 4 in parallel).
 - **Never overwrites:** if `photo.webp` already exists you get `photo (1).webp`.
-- **No windows popping up:** conversion runs silently in the background. A message box appears only if something fails.
+- **Quiet:** image conversions run in the background with no window. A message box appears only if something fails.
+
+### Images
+
 - **Animation kept** where the target supports it (GIF ↔ WEBP). Other targets take the first frame.
 - **Transparency kept** in PNG, WEBP, GIF, TIFF, BMP and ICO. JPG and AVIF can't store it here, so transparent areas are filled with white.
 - ICO output is scaled down to fit 256×256, the largest size the format allows.
+
+### Videos
+
+- **Progress window with Cancel**, the same style as Explorer's copy dialog. It also appears for image batches of more than 10 files.
+- **Fast when possible:** if the new container supports the existing video/audio codecs, the streams are copied instead of re-encoded, so changing an H.264 MKV to MP4 takes seconds and loses no quality. Streams that don't fit are re-encoded; if copying fails, Conveer re-encodes the whole file automatically.
+- **Re-encoding uses** H.264 + AAC for MP4/MOV/MKV, VP9 + Opus for WEBM, and Xvid + MP3 for AVI.
+- Keeps the first video track and all audio tracks. Subtitles and chapters are not copied.
+- **Video → GIF** makes a 15 fps animated GIF, at most 480 px wide. Long videos make big GIFs.
 
 ## Getting the context menu entry
 
@@ -40,7 +62,7 @@ You need **Windows 11**. Nothing else has to be installed first.
    - If FFmpeg (the engine that does the conversion) isn't installed, it offers to install it with winget. Press Enter to accept.
    - Windows asks for admin permission **once**, to trust the Conveer package certificate.
    - Explorer restarts so the new entry shows up.
-4. Right-click any supported image → **Convert to** → pick a format.
+4. Right-click any supported image or video → **Convert to** → pick a format.
 
 If Windows shows *"Windows protected your PC"* when you open `Install.cmd`, click **More info → Run anyway**.
 
@@ -123,7 +145,7 @@ Sign every release with the **same certificate**, so people who installed an ear
 | File | Role |
 |---|---|
 | [`src/shell/ConveerShellExt.cpp`](src/shell/ConveerShellExt.cpp) | COM `IExplorerCommand` handler that Explorer loads. It draws "Convert to" and its submenu and launches the converter. |
-| [`src/app/Conveer.cpp`](src/app/Conveer.cpp) | Windowless converter: runs FFmpeg once per file with the right encoder settings. |
+| [`src/app/Conveer.cpp`](src/app/Conveer.cpp) | Converter: runs FFmpeg once per file (stream copy or re-encode for video), with a progress window for long jobs. |
 | [`src/shared/Formats.h`](src/shared/Formats.h) | The format table shared by both. |
 | [`package/AppxManifest.xml`](package/AppxManifest.xml) | Sparse package manifest: registers the handler for each file extension. |
 | [`installer/`](installer) | What ships in the release zip next to the binaries: `setup.ps1` (install/uninstall), `Install.cmd`, `Uninstall.cmd`, `README.txt`. |
@@ -142,7 +164,7 @@ The converter can also be used from the command line:
 ## Adding a format
 
 1. Add a row to `kFormats` in [`src/shared/Formats.h`](src/shared/Formats.h).
-2. If FFmpeg's defaults aren't right for it, add encoder arguments in `EncoderArgs` in [`src/app/Conveer.cpp`](src/app/Conveer.cpp).
+2. If FFmpeg's defaults aren't right for it, add encoder settings in `ImageArgs` or `VideoArgs` in [`src/app/Conveer.cpp`](src/app/Conveer.cpp).
 3. Add an `ItemType` line for each new input extension in [`package/AppxManifest.xml`](package/AppxManifest.xml).
 4. Run `.\install.ps1`.
 
@@ -152,7 +174,7 @@ The converter can also be used from the command line:
 .\build.ps1
 # build the harness (from a "Developer PowerShell for VS 2022")
 cl /nologo /EHsc /DUNICODE /D_UNICODE tools\test_shellext.cpp /Fe:build\test_shellext.exe /Fo:build\obj\ ole32.lib shell32.lib
-.\build\test_shellext.exe "$env:LOCALAPPDATA\Programs\Conveer\ConveerShellExt.dll" C:\path\photo.png WEBP
+.\build\test_shellext.exe "$env:LOCALAPPDATA\Programs\Conveer\ConveerShellExt.dll" --invoke WEBP C:\path\photo.png
 ```
 
-It prints the menu title, the submenu entries, and invokes the one you name.
+It prints whether the menu shows and its submenu for that selection (pass several files to test a mixed selection), and invokes the entry named by `--invoke`.

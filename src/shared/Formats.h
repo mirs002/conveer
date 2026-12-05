@@ -1,6 +1,6 @@
 // Shared format table used by both the shell extension and the converter app.
 // To add a format: add a row here, add its extension(s) to package/AppxManifest.xml,
-// and (if needed) give it encoder arguments in src/app/Conveer.cpp.
+// and (if needed) give it encoder settings in src/app/Conveer.cpp.
 #pragma once
 #include <cwchar>
 #include <cwctype>
@@ -8,25 +8,59 @@
 
 namespace conveer {
 
+enum class Kind { Image, Video };
+
 struct Format {
     const wchar_t* id;          // used on the converter's command line: --to <id>
     const wchar_t* label;       // shown in the "Convert to" submenu
-    const wchar_t* outExt;      // extension written for this target
+    const wchar_t* outExt;      // extension written for this target (nullptr: input only)
+    Kind kind;
     const wchar_t* inExts[4];   // extensions recognised as this format (nullptr-terminated)
 };
 
 inline constexpr Format kFormats[] = {
-    { L"png",  L"PNG",  L".png",  { L".png" } },
-    { L"jpg",  L"JPG",  L".jpg",  { L".jpg", L".jpeg", L".jfif" } },
-    { L"webp", L"WEBP", L".webp", { L".webp" } },
-    { L"avif", L"AVIF", L".avif", { L".avif" } },
-    { L"gif",  L"GIF",  L".gif",  { L".gif" } },
-    { L"bmp",  L"BMP",  L".bmp",  { L".bmp" } },
-    { L"tiff", L"TIFF", L".tiff", { L".tif", L".tiff" } },
-    { L"ico",  L"ICO",  L".ico",  { L".ico" } },
+    // Images
+    { L"png",  L"PNG",  L".png",  Kind::Image, { L".png" } },
+    { L"jpg",  L"JPG",  L".jpg",  Kind::Image, { L".jpg", L".jpeg", L".jfif" } },
+    { L"webp", L"WEBP", L".webp", Kind::Image, { L".webp" } },
+    { L"avif", L"AVIF", L".avif", Kind::Image, { L".avif" } },
+    { L"gif",  L"GIF",  L".gif",  Kind::Image, { L".gif" } },
+    { L"bmp",  L"BMP",  L".bmp",  Kind::Image, { L".bmp" } },
+    { L"tiff", L"TIFF", L".tiff", Kind::Image, { L".tif", L".tiff" } },
+    { L"ico",  L"ICO",  L".ico",  Kind::Image, { L".ico" } },
+    // Videos
+    { L"mp4",  L"MP4",  L".mp4",  Kind::Video, { L".mp4", L".m4v" } },
+    { L"mkv",  L"MKV",  L".mkv",  Kind::Video, { L".mkv" } },
+    { L"webm", L"WEBM", L".webm", Kind::Video, { L".webm" } },
+    { L"mov",  L"MOV",  L".mov",  Kind::Video, { L".mov" } },
+    { L"avi",  L"AVI",  L".avi",  Kind::Video, { L".avi" } },
+    // Video inputs only (no "Convert to" target)
+    { L"wmv",  L"WMV",  nullptr,  Kind::Video, { L".wmv" } },
+    { L"flv",  L"FLV",  nullptr,  Kind::Video, { L".flv" } },
+    { L"mpg",  L"MPG",  nullptr,  Kind::Video, { L".mpg", L".mpeg" } },
+    { L"mts",  L"MTS",  nullptr,  Kind::Video, { L".mts", L".m2ts" } },
+    { L"3gp",  L"3GP",  nullptr,  Kind::Video, { L".3gp" } },
 };
 
 inline constexpr int kFormatCount = static_cast<int>(sizeof(kFormats) / sizeof(kFormats[0]));
+
+inline bool IsGif(int f) { return _wcsicmp(kFormats[f].id, L"gif") == 0; }
+
+// Whether a file of format `src` can be converted to format `dst`.
+//   image -> any other image, video -> any other video,
+//   video -> GIF (animated), GIF -> MP4/WEBM (animated GIF to video).
+inline bool CanConvert(int src, int dst) {
+    if (src < 0 || dst < 0 || src == dst || !kFormats[dst].outExt) return false;
+    Kind s = kFormats[src].kind, d = kFormats[dst].kind;
+    if (s == d) return true;
+    if (s == Kind::Video) return IsGif(dst);
+    return IsGif(src) && (_wcsicmp(kFormats[dst].id, L"mp4") == 0 || _wcsicmp(kFormats[dst].id, L"webm") == 0);
+}
+
+// True when converting src -> dst involves video (slow; needs probing and progress UI).
+inline bool InvolvesVideo(int src, int dst) {
+    return kFormats[src].kind == Kind::Video || kFormats[dst].kind == Kind::Video;
+}
 
 // Index of the format whose input extensions include the path's extension, or -1.
 inline int FormatFromPath(const std::wstring& path) {
