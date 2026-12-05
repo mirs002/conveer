@@ -75,7 +75,7 @@ The submenu only lists what makes sense for the whole selection: a PNG offers ev
 
 - **Done by LibreOffice**, running invisibly in the background with its own private profile, so it works even while you have LibreOffice open. The first conversion after installing takes 10–15 seconds while that profile is created; after that it's about a second per file.
 - Files are converted one at a time, with the progress window and Cancel.
-- **PDF → DOCX is rough.** A PDF stores positioned text, not paragraphs, so the DOCX gets every line in its own text box. The text is all there and it looks like the PDF, but it's awkward to edit. For a cleaner result open the PDF in Microsoft Word, which rebuilds paragraphs.
+- **PDF → DOCX is rough.** A PDF stores positioned text, not paragraphs, so the DOCX gets every line in its own text box. The text is all there and it looks like the PDF, but it's awkward to edit. For a cleaner result open the PDF in Microsoft Word, which rebuilds paragraphs. PDFs without real text (scans, handwritten notes, slides exported with letters as outlines) become one picture per page instead, since there's nothing to edit.
 - **Spreadsheets → CSV** export the first sheet only, as UTF-8 with commas. CSV input is read the same way.
 - **Spreadsheets → PDF** use LibreOffice's default print layout, which adds the sheet name as a header and the page number as a footer.
 - **TXT** output is UTF-8. **HTML** output keeps images as separate files next to it.

@@ -16,7 +16,10 @@
 #include <shlwapi.h>
 #include <wininet.h>
 #include <atomic>
+#include <cctype>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
 #include <initializer_list>
 #include <mutex>
@@ -24,6 +27,11 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.Data.Pdf.h>
 
 #include "../shared/Formats.h"
 #include "../shared/LibreOffice.h"
@@ -422,36 +430,233 @@ std::wstring OfficeProfileUrl() {
     return url;
 }
 
+// Runs one LibreOffice conversion of `input` into `outDir`, keeping its last log lines in `last`.
+DWORD RunOffice(Batch& b, unsigned worker, const std::wstring& exportFilter, const std::wstring& infilter,
+                const std::wstring& input, const std::wstring& outDir, std::vector<std::string>& last) {
+    std::wstring cmd = L"\"" + b.soffice + L"\" --headless --norestore --nolockcheck --nodefault --nologo";
+    std::wstring profile = OfficeProfileUrl();
+    if (!profile.empty()) AppendQuoted(cmd, L"-env:UserInstallation=" + profile);
+    cmd += L" --convert-to";
+    AppendQuoted(cmd, exportFilter);
+    if (!infilter.empty()) AppendQuoted(cmd, L"--infilter=" + infilter);
+    cmd += L" --outdir";
+    AppendQuoted(cmd, outDir);
+    AppendQuoted(cmd, input);
+
+    last.clear();
+    return RunProcess(b.soffice, cmd, [&](std::string_view line) {
+        last.emplace_back(line);
+        if (last.size() > 3) last.erase(last.begin());
+    }, &b.running[worker], &b.mu);
+}
+
+bool ReadWholeFile(const std::wstring& path, std::string& data) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    bool ok = GetFileSizeEx(h, &size) && size.QuadPart < 0x7FFFFFFF;
+    if (ok) {
+        data.resize(static_cast<size_t>(size.QuadPart));
+        DWORD n = 0;
+        ok = data.empty() || (ReadFile(h, data.data(), static_cast<DWORD>(data.size()), &n, nullptr) && n == data.size());
+    }
+    CloseHandle(h);
+    return ok;
+}
+
+bool WriteWholeFile(const std::wstring& path, const std::string& data) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    bool ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &n, nullptr) && n == data.size();
+    CloseHandle(h);
+    return ok;
+}
+
+// --- PDF -> DOCX
+// LibreOffice imports each line of PDF text as a text box and each vector drawing as a shape.
+// That's fine for ordinary PDFs, but PDFs whose letters are drawn as outlines (many slide and
+// design exports) contain no text, only thousands of glyph shapes, and the resulting DOCX is
+// too heavy for Word or LibreOffice to open. For those, the DOCX gets one picture per page.
+
+// Whether LibreOffice's import (a flat ODT) is a usable document: has real text and isn't
+// mostly vector fragments.
+bool ImportLooksUsable(const std::string& fodt, unsigned pages) {
+    size_t body = fodt.find("<office:body");
+    if (body == std::string::npos) return false;
+    size_t textChars = 0, shapes = 0;
+    for (size_t i = body; i < fodt.size();) {
+        if (fodt[i] == '<') {
+            static const char kBinary[] = "<office:binary-data>";
+            if (fodt.compare(i, sizeof(kBinary) - 1, kBinary) == 0) {   // embedded image, not text
+                size_t end = fodt.find("</office:binary-data>", i);
+                if (end == std::string::npos) break;
+                i = end;
+            }
+            for (const char* shape : { "<draw:path", "<draw:polygon", "<draw:polyline", "<draw:custom-shape",
+                                       "<draw:rect", "<draw:line", "<draw:ellipse" })
+                if (fodt.compare(i, std::strlen(shape), shape) == 0) ++shapes;
+            size_t close = fodt.find('>', i);
+            if (close == std::string::npos) break;
+            i = close + 1;
+            continue;
+        }
+        unsigned char c = static_cast<unsigned char>(fodt[i++]);
+        if ((c & 0xC0) != 0x80 && !std::isspace(c)) ++textChars;   // count characters, not UTF-8 bytes
+    }
+    if (pages == 0) pages = 1;
+    return textChars >= 20u * pages && shapes <= 400u * pages;
+}
+
+std::string Base64(const std::string& in) {
+    static const char kChars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4 + in.size() / 57 + 1);
+    for (size_t i = 0; i < in.size(); i += 3) {
+        unsigned v = static_cast<unsigned char>(in[i]) << 16;
+        if (i + 1 < in.size()) v |= static_cast<unsigned char>(in[i + 1]) << 8;
+        if (i + 2 < in.size()) v |= static_cast<unsigned char>(in[i + 2]);
+        out += kChars[(v >> 18) & 63];
+        out += kChars[(v >> 12) & 63];
+        out += i + 1 < in.size() ? kChars[(v >> 6) & 63] : '=';
+        out += i + 2 < in.size() ? kChars[v & 63] : '=';
+        if ((i / 3 + 1) % 19 == 0) out += '\n';   // 76-column lines
+    }
+    return out;
+}
+
+std::string Inches(double v) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.4fin", v);
+    return buf;
+}
+
+// Renders every page of the PDF with Windows' built-in PDF renderer and writes a flat ODT
+// with one full-page picture per page. Call on an MTA thread.
+bool WritePagePictureDocument(Batch& b, const std::wstring& pdf, const std::wstring& fodtPath, std::wstring& error) {
+    using namespace winrt::Windows::Data::Pdf;
+    using namespace winrt::Windows::Storage;
+    using namespace winrt::Windows::Storage::Streams;
+    std::string styles, pagesXml, autoStyles;
+    std::vector<std::string> sizes;   // distinct page sizes; each gets a page style
+    try {
+        auto doc = PdfDocument::LoadFromFileAsync(StorageFile::GetFileFromPathAsync(pdf).get()).get();
+        for (uint32_t i = 0; i < doc.PageCount(); ++i) {
+            if (b.cancelled) return false;
+            auto page = doc.GetPage(i);
+            auto size = page.Size();   // device-independent pixels, 96 per inch
+            double w = size.Width / 96.0, h = size.Height / 96.0;
+            if (w <= 0 || h <= 0) continue;
+            double scale = 200.0 / 96.0;   // 200 dpi, but at most 3000 pixels on the long side
+            double longSide = (size.Width > size.Height ? size.Width : size.Height) * scale;
+            if (longSide > 3000) scale *= 3000 / longSide;
+            PdfPageRenderOptions options;
+            options.DestinationWidth(static_cast<uint32_t>(size.Width * scale + 0.5));
+            options.DestinationHeight(static_cast<uint32_t>(size.Height * scale + 0.5));
+            InMemoryRandomAccessStream stream;
+            page.RenderToStreamAsync(stream, options).get();   // PNG on a white background
+            Buffer buffer(static_cast<uint32_t>(stream.Size()));
+            stream.Seek(0);
+            auto png = stream.ReadAsync(buffer, buffer.Capacity(), InputStreamOptions::None).get();
+
+            std::string key = Inches(w) + "x" + Inches(h);
+            size_t s = 0;
+            while (s < sizes.size() && sizes[s] != key) ++s;
+            if (s == sizes.size()) {
+                sizes.push_back(key);
+                std::string n = std::to_string(s);
+                styles += "<style:page-layout style:name=\"L" + n + "\"><style:page-layout-properties fo:page-width=\"" +
+                          Inches(w) + "\" fo:page-height=\"" + Inches(h) + "\" fo:margin-top=\"0in\" "
+                          "fo:margin-bottom=\"0in\" fo:margin-left=\"0in\" fo:margin-right=\"0in\"/></style:page-layout>";
+                autoStyles += "<style:style style:name=\"P" + n + "\" style:family=\"paragraph\" style:master-page-name=\"M" +
+                              n + "\"><style:paragraph-properties fo:margin=\"0in\" fo:line-height=\"100%\"/>"
+                              "<style:text-properties fo:font-size=\"1pt\"/></style:style>";
+            }
+            // The paragraph style switches to this page's size and starts a new page. The picture
+            // is a hair smaller than the page so it never spills onto an extra blank page.
+            pagesXml += "<text:p text:style-name=\"P" + std::to_string(s) + "\"><draw:frame draw:style-name=\"G\" "
+                        "draw:name=\"Page " + std::to_string(i + 1) + "\" text:anchor-type=\"as-char\" svg:width=\"" +
+                        Inches(w - 0.02) + "\" svg:height=\"" + Inches(h - 0.04) + "\"><draw:image><office:binary-data>" +
+                        Base64(std::string(reinterpret_cast<const char*>(png.data()), png.Length())) +
+                        "</office:binary-data></draw:image></draw:frame></text:p>\n";
+        }
+    } catch (const winrt::hresult_error& e) {
+        error = L"Windows could not read this PDF: " + std::wstring(e.message());
+        return false;
+    }
+    if (sizes.empty()) { error = L"This PDF has no pages."; return false; }
+
+    std::string masters;
+    for (size_t s = 0; s < sizes.size(); ++s)
+        masters += "<style:master-page style:name=\"M" + std::to_string(s) + "\" style:page-layout-name=\"L" +
+                   std::to_string(s) + "\"/>";
+    std::string xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<office:document xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+        "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" "
+        "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" "
+        "xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" "
+        "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" "
+        "xmlns:svg=\"urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0\" "
+        "office:version=\"1.3\" office:mimetype=\"application/vnd.oasis.opendocument.text\">\n"
+        "<office:automatic-styles>" + styles + autoStyles +
+        "<style:style style:name=\"G\" style:family=\"graphic\"><style:graphic-properties "
+        "style:vertical-pos=\"top\" style:vertical-rel=\"line\" fo:margin=\"0in\" fo:border=\"none\" "
+        "fo:padding=\"0in\"/></style:style></office:automatic-styles>\n"
+        "<office:master-styles>" + masters + "</office:master-styles>\n"
+        "<office:body><office:text>\n" + pagesXml + "</office:text></office:body></office:document>\n";
+    if (!WriteWholeFile(fodtPath, xml)) { error = L"Could not write a temporary file."; return false; }
+    return true;
+}
+
+// PDF -> DOCX in `scratch`, leaving <stem>.docx there. Goes through a flat ODT so the import
+// can be checked (see above) before writing the DOCX.
+DWORD ConvertPdfToDocx(Batch& b, unsigned worker, const Job& job, const std::wstring& scratch,
+                       const std::wstring& stem, std::vector<std::string>& last, std::wstring& error) {
+    const std::wstring fodt = scratch + L"\\" + stem + L".fodt";
+    DWORD code = RunOffice(b, worker, L"fodt:OpenDocument Text Flat XML", L"writer_pdf_import", job.input, scratch, last);
+    if (code != 0 || b.cancelled) return code ? code : 1;
+
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    unsigned pages = 0;
+    try {
+        using namespace winrt::Windows::Data::Pdf;
+        using namespace winrt::Windows::Storage;
+        pages = PdfDocument::LoadFromFileAsync(StorageFile::GetFileFromPathAsync(job.input).get()).get().PageCount();
+    } catch (const winrt::hresult_error&) {}
+    std::string imported;
+    bool usable = ReadWholeFile(fodt, imported) && ImportLooksUsable(imported, pages);
+    imported.clear();
+    imported.shrink_to_fit();
+    bool ok = usable || WritePagePictureDocument(b, job.input, fodt, error);
+    winrt::uninit_apartment();
+    if (!ok || b.cancelled) { DeleteFileW(fodt.c_str()); return 1; }
+
+    code = RunOffice(b, worker, OfficeExportFilter(L"docx"), L"", fodt, scratch, last);
+    DeleteFileW(fodt.c_str());
+    return code;
+}
+
 // Converts in a scratch folder (LibreOffice names the output itself and would overwrite),
 // then moves the result to `out`. Extra files (e.g. images of an HTML export) go next to it.
 DWORD ConvertOffice(Batch& b, unsigned worker, const Job& job, const std::wstring& out, std::wstring& tail) {
     const std::wstring target = conveer::kFormats[b.target].id;
+    const std::wstring source = conveer::kFormats[job.src].id;
     wchar_t tmp[MAX_PATH];
     GetTempPathW(MAX_PATH, tmp);
     std::wstring scratch = std::wstring(tmp) + L"Conveer-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
                            std::to_wstring(worker);
     CreateDirectoryW(scratch.c_str(), nullptr);
-
-    std::wstring cmd = L"\"" + b.soffice + L"\" --headless --norestore --nolockcheck --nodefault --nologo";
-    std::wstring profile = OfficeProfileUrl();
-    if (!profile.empty()) AppendQuoted(cmd, L"-env:UserInstallation=" + profile);
-    cmd += L" --convert-to";
-    AppendQuoted(cmd, OfficeExportFilter(target));
-    std::wstring infilter = OfficeImportFilter(conveer::kFormats[job.src].id);
-    if (!infilter.empty()) AppendQuoted(cmd, L"--infilter=" + infilter);
-    cmd += L" --outdir";
-    AppendQuoted(cmd, scratch);
-    AppendQuoted(cmd, job.input);
-
-    std::vector<std::string> last;
-    DWORD code = RunProcess(b.soffice, cmd, [&](std::string_view line) {
-        last.emplace_back(line);
-        if (last.size() > 3) last.erase(last.begin());
-    }, &b.running[worker], &b.mu);
-
-    // Move what LibreOffice produced. Its main output is <input stem><target ext>.
     std::wstring stem = FileName(job.input);
     stem = stem.substr(0, stem.find_last_of(L'.'));
+
+    std::vector<std::string> last;
+    std::wstring error;
+    DWORD code = (source == L"pdf" && target == L"docx")
+        ? ConvertPdfToDocx(b, worker, job, scratch, stem, last, error)
+        : RunOffice(b, worker, OfficeExportFilter(target), OfficeImportFilter(source), job.input, scratch, last);
+
+    // Move what LibreOffice produced. Its main output is <input stem><target ext>.
     std::wstring produced = scratch + L"\\" + stem + conveer::kFormats[b.target].outExt;
     std::wstring outDir = out.substr(0, out.find_last_of(L'\\'));
     bool moved = !b.cancelled && FileExists(produced) &&
@@ -470,7 +675,8 @@ DWORD ConvertOffice(Batch& b, unsigned worker, const Job& job, const std::wstrin
     RemoveDirectoryW(scratch.c_str());
 
     if (moved) return 0;
-    tail.clear();
+    tail = error;
+    if (!tail.empty()) return code ? code : 1;
     for (auto& l : last) { if (!tail.empty()) tail += L"\n"; tail += Widen(l); }
     if (tail.empty() || code == 0) tail = L"LibreOffice could not convert this file. It may be damaged or password-protected.";
     return code ? code : 1;
