@@ -163,13 +163,13 @@ To remove a developer install, run `.\uninstall.ps1` (add `-RemoveCertificate` t
 ### Making a release
 
 ```powershell
-.\package.ps1 -Zip -Version 1.1.0
+.\package.ps1 -Zip -Version 1.3.0
 ```
 
-This bumps the version in `package\AppxManifest.xml`, builds, signs, and writes `build\dist\Conveer-1.1.0.zip`. Commit the version change, then publish the zip:
+This bumps the version in `package\AppxManifest.xml`, builds, signs, and writes `build\dist\Conveer-1.3.0.zip`. Commit the version change, then publish the zip:
 
 ```powershell
-gh release create v1.1.0 build\dist\Conveer-1.1.0.zip --title "Conveer 1.1.0" --generate-notes
+gh release create v1.3.0 build\dist\Conveer-1.3.0.zip --title "Conveer 1.3.0" --generate-notes
 ```
 
 Sign every release with the **same certificate**, so people who installed an earlier version don't get a second trust prompt. It lives in `Cert:\CurrentUser\My` on the machine that made the first release. To move it, export it with its private key: `certmgr.msc` → Personal → Certificates → *Conveer Dev* → All Tasks → Export.
